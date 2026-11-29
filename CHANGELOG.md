@@ -1260,6 +1260,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The lock moves mistune 3.3.3 to 3.4.0, which fixes CVE-2026-97698 and CVE-2026-97699.
 - The lock audit's two torch exceptions (PYSEC-2025-194, PYSEC-2026-139) state where torch
   comes from: the `data` extra too, through torchcrepe for the audio pitch operator, not only
   `benchmark`. They are still open: no fixed torch runs on CUDA 12 (the Linux wheels of each
