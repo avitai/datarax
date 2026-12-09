@@ -79,7 +79,7 @@ benchmark = [
   "webdataset>=0.2", # WebDataset — TAR-based streaming
   # Tier 3: Specialized
   "litdata>=0.2", # Lightning LitData — cloud streaming
-  "ray[data]>=2.9", # Ray Data — distributed actor-based
+  "ray[data]>=2.57.0", # Ray Data — distributed actor-based (>=2.57.0 for CVE-2026-126195)
   "datasets>=2.21", # Hugging Face Datasets (>=2.21 for pyarrow 15+ compat)
   "pyarrow>=21", # >=21 for pa.json_ (datasets 4+) and macOS-14 arm64 wheel stability
   "deeplake>=4.0", # Deep Lake — AI database
