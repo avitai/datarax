@@ -14,9 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (matching Flax normalization layers), with floating promotion for integer inputs
   (`uint8`/`int32`), promoted intermediate precision for `bfloat16`/`float16`, `output_spec`
   support, dotted-path (`field_key`/`target_key`) and `subtree` targeting, key-swapping `.inverse`
-  operator (`z * std + mean`), chunked float64 Chan-Welford `from_data` fitting with sample-count
-  constant-feature detection (`var <= n*eps*var + (n*|mean|*eps)^2`), and stored-dtype
-  finite/normal validation at construction and in `set_statistics`.
+  operator (`z * std + mean`), chunked float64 Chan-Welford `from_data` fitting on the canonical
+  JAX and working floating dtype `apply` computes with (refusing integer values outside their
+  canonical JAX dtype range), sample-count constant-feature detection
+  (`var <= n*eps*var + (n*|mean|*eps)^2`) with explicit `constant_features` policy
+  (`"raise"` or `"unit_scale"`), and stored-dtype finite/positive/normal validation at construction
+  and in `set_statistics`.
+
+- Public CRC32C-checked TFRecord reader exports in `datarax.sources` (`iter_tfrecord_records`,
+  `record_index`, `payload`, `ShardIndex`, `DamagedRecordError`): verifies both masked Castagnoli
+  CRC32C checksums on every frame without importing TensorFlow, supports uncompressed random-access
+  indexing and `compression="auto" | "none" | "gzip"` streaming over `.tfrecord` and `.tfrecord.gz`
+  shards (verifying uncompressed length CRCs before inspecting RFC 1952 GZIP magic so 35,615-byte
+  records are never misclassified).
 
 - `temporal_split` and `TemporalSplit` (`datarax.samplers`): leakage-safe chronological
   window-start splitting returning `O(1)` exact `range` progressions (arbitrary-precision
