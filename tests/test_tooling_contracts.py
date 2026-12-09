@@ -905,11 +905,22 @@ def test_every_python_matrix_leg_runs_its_matrix_version() -> None:
     ] == []
 
 
-def test_the_release_checklist_runs_macos_before_the_tag() -> None:
+def test_the_release_workflow_matches_stack_conventions() -> None:
+    publish = yaml.safe_load((WORKFLOWS / "publish.yml").read_text())
+    triggers = publish.get("on") or publish.get(True) or {}
+    inputs = triggers["workflow_dispatch"]["inputs"]
     releasing = (REPO_ROOT / "RELEASING.md").read_text()
 
-    assert "gh workflow run macos.yml" in releasing
-    assert releasing.index("gh workflow run macos.yml") < releasing.index("git tag -a")
+    assert set(inputs["target"]["options"]) == {"testpypi", "pypi", "github-release"}
+    assert "version_tag" in inputs
+    assert "create-github-release" in publish["jobs"]
+    assert "publish-pypi" in publish["jobs"]
+    assert "create-github-release" in publish["jobs"]["publish-pypi"]["needs"]
+    expected_dispatch = (
+        "gh workflow run publish.yml --ref vX.Y.Z -f target=github-release -f version_tag=vX.Y.Z"
+    )
+    assert expected_dispatch in releasing
+    assert "macos.yml" in releasing
 
 
 # The lockfile audit also lives in substrax, pinned by commit: it exports every extra the lock
