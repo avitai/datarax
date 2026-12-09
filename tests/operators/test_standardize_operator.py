@@ -1,0 +1,480 @@
+"""Tests for reversible StandardizeOperator with scale-relative variance validation."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from flax import nnx
+from substrax.testing.accuracy import assert_forward_error
+from substrax.testing.compiles import expect_compiles
+
+from datarax.core import batch_ops
+from datarax.core.element_batch import Batch, Element
+from datarax.core.maybe import Maybe
+from datarax.operators import StandardizeOperator, StandardizeOperatorConfig
+
+
+def _make_batch(values: jax.Array, extra: jax.Array | None = None) -> Batch:
+    data: dict[str, jax.Array] = {"x": values}
+    if extra is not None:
+        data["label"] = extra
+    return batch_ops.from_arrays(data)
+
+
+def _mixed_condition_standardize(
+    x: np.ndarray, mean: np.ndarray, std: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """Compute float64 reference and Gohberg-Koltracht mixed kappa for (x - mean) / std."""
+    x64 = np.asarray(x, dtype=np.float64)
+    mean64 = np.asarray(mean, dtype=np.float64)
+    std64 = np.asarray(std, dtype=np.float64)
+    ref = (x64 - mean64) / std64
+    # Exact elementwise sensitivities |df/dx|*|x| + |df/dmean|*|mean| + |df/dstd|*|std|
+    # = (|x| + |mean| + |x - mean|) / |std|.
+    sens = (np.abs(x64) + np.abs(mean64) + np.abs(x64 - mean64)) / np.abs(std64)
+    kappa = float(np.linalg.norm(sens.ravel()) / max(float(np.linalg.norm(ref.ravel())), 1e-300))
+    return ref, max(kappa, 1.0)
+
+
+def _mixed_condition_round_trip(x: np.ndarray, mean: np.ndarray) -> float:
+    """Gohberg-Koltracht mixed kappa for f(x, mu, s) = ((x - mu) / s) * s + mu.
+
+    With independent input perturbations to x, mu, and s on the forward and
+    inverse steps, |df/dx|*|x| + |df/dmu_fwd|*|mu| + |df/dmu_inv|*|mu| +
+    |df/ds_fwd|*|s| + |df/ds_inv|*|s| = |x| + 2|mu| + 2|x - mu|.
+    """
+    x64 = np.asarray(x, dtype=np.float64)
+    mean64 = np.asarray(mean, dtype=np.float64)
+    sens = np.abs(x64) + 2.0 * np.abs(mean64) + 2.0 * np.abs(x64 - mean64)
+    return max(float(np.linalg.norm(sens.ravel()) / np.linalg.norm(x64.ravel())), 1.0)
+
+
+class TestStandardizeOperatorValidation:
+    """Configuration and scale-relative zero-variance fail-fast checks."""
+
+    def test_rejects_stochastic_config(self) -> None:
+        with pytest.raises(ValueError, match="deterministic"):
+            StandardizeOperatorConfig(stochastic=True, stream_name="augment")
+
+    @pytest.mark.parametrize("bad_tol", [-1e-12, float("nan"), float("inf")])
+    def test_rejects_invalid_relative_tolerance(self, bad_tol: float) -> None:
+        with pytest.raises(ValueError, match="relative_tolerance"):
+            StandardizeOperatorConfig(relative_tolerance=bad_tol)
+
+    @pytest.mark.parametrize("bad_floor", [-1e-30, float("nan"), float("inf")])
+    def test_rejects_invalid_abs_mean_floor(self, bad_floor: float) -> None:
+        with pytest.raises(ValueError, match="abs_mean_floor"):
+            StandardizeOperatorConfig(abs_mean_floor=bad_floor)
+
+    def test_rejects_mutually_exclusive_field_key_and_subtree(self) -> None:
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            StandardizeOperatorConfig(field_key="x", subtree={"x": None})
+
+    def test_rejects_constant_large_magnitude_channel(self) -> None:
+        # Constant channel at magnitude 1e4 can carry floating-point rounding residue
+        # around 1e-12 when std is computed; scale-relative guard must still fail fast.
+        rng = np.random.default_rng(0)
+        data = rng.standard_normal((16, 3, 4, 4)).astype(np.float64)
+        data[:, 1, :, :] = 10_000.0
+        with pytest.raises(ValueError, match="zero or degenerate variance"):
+            StandardizeOperator.from_data(
+                data,
+                reduce_axes=(0, 2, 3),
+                keepdims=True,
+                squeeze_batch_axis=True,
+                config=StandardizeOperatorConfig(field_key="x"),
+            )
+
+    @pytest.mark.parametrize(
+        ("const_val", "shape"),
+        [
+            (0.1, (500_000, 4)),
+            (0.7, (131_072, 8)),
+            (10_000.1, (500_000, 4)),
+            (987_654.321, (500_000, 4)),
+        ],
+    )
+    def test_rejects_constant_float64_columns_at_large_sample_counts(
+        self, const_val: float, shape: tuple[int, int]
+    ) -> None:
+        # Constant float64 arrays at large N accumulate summation residue > 1e-12 * |mean|;
+        # the N-dependent Chan-Golub-LeVeque bound must reject every column.
+        data = np.full(shape, const_val, dtype=np.float64)
+        with pytest.raises(ValueError, match="zero or degenerate variance"):
+            StandardizeOperator.from_data(data, reduce_axes=0)
+
+    def test_chunked_chan_welford_matches_full_float64_reference(self) -> None:
+        # (300_000, 4) = 1.2M elements > _CHAN_WELFORD_CHUNK_ELEMENTS (2^20),
+        # exercising the multi-chunk Chan-Welford merge path.
+        rng = np.random.default_rng(123)
+        data = rng.normal(loc=100.0, scale=2.5, size=(300_000, 4)).astype(np.float32)
+        op = StandardizeOperator.from_data(data, reduce_axes=0)
+        stats = op.get_statistics()
+        assert stats is not None
+        assert stats["mean"].dtype == jnp.float32
+        data64 = data.astype(np.float64)
+        ref_mean = np.mean(data64, axis=0)
+        ref_std = np.std(data64, axis=0)
+        mean_kappa = max(
+            float(np.linalg.norm(np.mean(np.abs(data64), axis=0)) / np.linalg.norm(ref_mean)), 1.0
+        )
+        assert_forward_error(
+            stats["mean"], ref_mean, condition=mean_kappa, what="chunked Chan-Welford mean"
+        )
+        std_kappa = max(
+            float(
+                np.linalg.norm(np.mean(np.abs(data64) + np.abs(ref_mean), axis=0) / ref_std)
+                / np.linalg.norm(np.ones_like(ref_std))
+            ),
+            1.0,
+        )
+        assert_forward_error(
+            stats["std"], ref_std, condition=std_kappa, what="chunked Chan-Welford std"
+        )
+
+    def test_rejects_subnormal_and_overflow_std_in_storage_dtype(self) -> None:
+        with pytest.raises(ValueError, match="underflowed|subnormal"):
+            StandardizeOperator(
+                StandardizeOperatorConfig(),
+                mean=np.array([0.0], dtype=np.float64),
+                std=np.array([1e-40], dtype=np.float64),
+            )
+        with pytest.raises(ValueError, match="overflowed|non-finite"):
+            StandardizeOperator(
+                StandardizeOperatorConfig(),
+                mean=np.array([0.0], dtype=np.float64),
+                std=np.array([1e39], dtype=np.float64),
+            )
+
+    def test_rejects_traced_statistics_inside_jit(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(),
+            mean=jnp.array([1.0]),
+            std=jnp.array([2.0]),
+        )
+
+        @nnx.jit
+        def bad_update(m: StandardizeOperator, s: jax.Array) -> None:
+            m.set_statistics({"mean": jnp.array([1.0]), "std": s})
+
+        with pytest.raises(ValueError, match="concrete host values"):
+            bad_update(op, jnp.array([0.0]))
+
+    def test_from_data_bfloat16_stores_float32_statistics(self) -> None:
+        rng = np.random.default_rng(1)
+        data = jnp.asarray(rng.normal(loc=123.7, scale=58.0, size=(64, 3)), dtype=jnp.bfloat16)
+        op = StandardizeOperator.from_data(data, reduce_axes=0)
+        stats = op.get_statistics()
+        assert stats is not None
+        assert stats["mean"].dtype == jnp.float32
+        assert stats["std"].dtype == jnp.float32
+
+    def test_output_spec_promotes_uint8_and_sets_target_key(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(field_key="image", target_key="norm_image"),
+            mean=jnp.array([123.675, 116.28, 103.53]),
+            std=jnp.array([58.395, 57.12, 57.375]),
+        )
+        in_spec = {
+            "image": jax.ShapeDtypeStruct((4, 4, 3), jnp.uint8),
+            "label": jax.ShapeDtypeStruct((), jnp.int32),
+        }
+        out_spec = op.output_spec(in_spec)
+        assert out_spec["image"].dtype == jnp.uint8
+        assert out_spec["norm_image"].dtype == jnp.float32
+        assert out_spec["norm_image"].shape == (4, 4, 3)
+        assert out_spec["label"].dtype == jnp.int32
+
+    def test_scale_invariant_guard_accepts_trace_scale_data(self) -> None:
+        # Data scaled by 1e-13 retains non-degenerate relative variance (std / |mean| ~ 6.7),
+        # so the trace-scale abs_mean_floor (1e-30) must accept it.
+        rng = np.random.default_rng(42)
+        base = rng.normal(loc=0.3, scale=2.0, size=(32, 4))
+        for scale in (1.0, 1e-10, 1e-13):
+            op = StandardizeOperator.from_data(base * scale, reduce_axes=0)
+            stats = op.get_statistics()
+            assert stats is not None
+            assert bool(jnp.all(stats["std"] > 0.0))
+
+    def test_squeeze_batch_axis_only_drops_axis_zero_when_reduced(self) -> None:
+        data = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)  # shape (1, 4)
+        op = StandardizeOperator.from_data(
+            data, reduce_axes=1, keepdims=True, squeeze_batch_axis=True
+        )
+        stats = op.get_statistics()
+        assert stats is not None
+        assert stats["mean"].shape == (1, 1)
+
+    def test_set_statistics_validates_updates_and_is_atomic_on_error(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(field_key="x"),
+            mean=jnp.array([1.0, 2.0]),
+            std=jnp.array([0.5, 1.5]),
+        )
+        with pytest.raises(ValueError, match="zero or degenerate variance"):
+            op.set_statistics({"mean": jnp.array([1.0, 1000.0]), "std": jnp.array([0.5, 1e-10])})
+        stats = op.get_statistics()
+        assert stats is not None
+        # Exact dyadic float32 values unchanged after failed update.
+        np.testing.assert_array_equal(
+            np.asarray(stats["std"]), np.array([0.5, 1.5], dtype=np.float32)
+        )
+
+        # Valid update takes effect without recompiling under nnx.jit.
+        @nnx.jit
+        def run(mod: StandardizeOperator, v: jax.Array) -> jax.Array:
+            return mod.transform(v)
+
+        x = jnp.array([5.0, 6.0], dtype=jnp.float32)
+        _ = run(op, x)
+        op.set_statistics({"mean": jnp.array([3.0, 2.0]), "std": jnp.array([2.0, 4.0])})
+        with expect_compiles(0):
+            updated = run(op, x)
+        # (5 - 3)/2 = 1.0, (6 - 2)/4 = 1.0 — exact power-of-two arithmetic.
+        np.testing.assert_array_equal(np.asarray(updated), np.array([1.0, 1.0], dtype=np.float32))
+
+
+class TestStandardizeOperatorDtypes:
+    """Dtype promotion on integer inputs and precision preservation on floating inputs."""
+
+    @pytest.mark.parametrize(
+        ("mean_vals", "std_vals"),
+        [
+            ([123.675, 116.28, 103.53], [58.395, 57.12, 57.375]),
+            ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+        ],
+    )
+    def test_uint8_input_promotes_to_floating_without_truncating_stats(
+        self, mean_vals: list[float], std_vals: list[float]
+    ) -> None:
+        mean = np.array(mean_vals, dtype=np.float32)
+        std = np.array(std_vals, dtype=np.float32)
+        op = StandardizeOperator(StandardizeOperatorConfig(field_key="image"), mean=mean, std=std)
+        img = jnp.array([128, 128, 128], dtype=jnp.uint8)
+        out = op.transform(img)
+        assert jnp.issubdtype(out.dtype, jnp.floating)
+        assert bool(jnp.all(jnp.isfinite(out)))
+        ref, kappa = _mixed_condition_standardize(np.asarray(img), mean, std)
+        assert_forward_error(out, ref, condition=kappa, what="uint8 standardization")
+
+    def test_int32_input_promotes_to_floating(self) -> None:
+        mean = np.array([10.5, 20.25], dtype=np.float32)
+        std = np.array([0.25, 0.5], dtype=np.float32)
+        op = StandardizeOperator(StandardizeOperatorConfig(), mean=mean, std=std)
+        values = jnp.array([[11, 21], [10, 20]], dtype=jnp.int32)
+        out = op.transform(values)
+        assert jnp.issubdtype(out.dtype, jnp.floating)
+        ref, kappa = _mixed_condition_standardize(np.asarray(values), mean, std)
+        assert_forward_error(out, ref, condition=kappa, what="int32 standardization")
+
+    def test_bfloat16_preserves_dtype_with_promoted_intermediate(self) -> None:
+        mean = np.array([123.675, 116.28, 103.53], dtype=np.float32)
+        std = np.array([58.395, 57.12, 57.375], dtype=np.float32)
+        op = StandardizeOperator(StandardizeOperatorConfig(), mean=mean, std=std)
+        x_bf16 = jnp.array([128.0, 120.0, 100.0], dtype=jnp.bfloat16)
+        out = op.transform(x_bf16)
+        assert out.dtype == jnp.bfloat16
+        ref, kappa = _mixed_condition_standardize(np.asarray(x_bf16, dtype=np.float64), mean, std)
+        assert_forward_error(out, ref, condition=kappa, what="bfloat16 standardization")
+
+    def test_float64_preserved_under_enable_x64(self) -> None:
+        with jax.enable_x64(True):
+            mean = jnp.array([1.123456789012345, -2.987654321098765], dtype=jnp.float64)
+            std = jnp.array([0.333333333333333, 1.777777777777777], dtype=jnp.float64)
+            op = StandardizeOperator(StandardizeOperatorConfig(), mean=mean, std=std)
+            x = jnp.array([3.141592653589793, 2.718281828459045], dtype=jnp.float64)
+            z = op.transform(x)
+            assert z.dtype == jnp.float64
+            ref, kappa = _mixed_condition_standardize(
+                np.asarray(x, dtype=np.float64),
+                np.asarray(mean, dtype=np.float64),
+                np.asarray(std, dtype=np.float64),
+            )
+            assert_forward_error(z, ref, condition=kappa, what="float64 standardization")
+
+
+class TestStandardizeOperatorBehaviorAndTransforms:
+    """Forward, inverse, dotted paths, subtree, Maybe refusal, and NNX compatibility."""
+
+    def test_batch_round_trip_with_inverse_operator(self) -> None:
+        rng = np.random.default_rng(7)
+        train = jnp.asarray(rng.normal(loc=5.0, scale=2.5, size=(32, 3, 4, 4)), dtype=jnp.float32)
+        labels = jnp.arange(32, dtype=jnp.int32)
+        op = StandardizeOperator.from_data(
+            train,
+            reduce_axes=(0, 2, 3),
+            keepdims=True,
+            squeeze_batch_axis=True,
+            config=StandardizeOperatorConfig(field_key="x"),
+        )
+        batch = _make_batch(train, extra=labels)
+        standardized = op(batch)
+
+        train64 = np.asarray(train, dtype=np.float64)
+        mean64 = np.mean(train64, axis=(0, 2, 3), keepdims=True)
+        std64 = np.std(train64, axis=(0, 2, 3), keepdims=True)
+
+        # Problem-conditioned bound on zero-centered channel means in float32.
+        mean_kappa = np.max(np.mean(np.abs(train64) + np.abs(mean64), axis=(0, 2, 3)) / std64)
+        f32_u = float(np.finfo(np.float32).eps) / 2.0
+        assert float(jnp.max(jnp.abs(jnp.mean(standardized.data["x"], axis=(0, 2, 3))))) <= (
+            30.0 * float(mean_kappa) * f32_u
+        )
+
+        # Standardized channel std against 1.0 using problem-conditioned sensitivity.
+        std_kappa = float(
+            np.max(np.sqrt(np.mean(((train64 - mean64) / std64) ** 2, axis=(0, 2, 3))))
+        )
+        assert_forward_error(
+            jnp.std(standardized.data["x"], axis=(0, 2, 3)),
+            np.ones(3, dtype=np.float64),
+            condition=max(std_kappa, 1.0),
+            what="standardized channel std",
+        )
+        # Unselected integer field is untouched.
+        np.testing.assert_array_equal(np.asarray(standardized.data["label"]), np.asarray(labels))
+
+        # .inverse is an OperatorModule that recovers the original batch.
+        restored = op.inverse(standardized)
+        rt_kappa = _mixed_condition_round_trip(train64, mean64)
+        assert_forward_error(
+            restored.data["x"],
+            train64,
+            condition=rt_kappa,
+            what="StandardizeOperator inverse round-trip",
+        )
+        assert not op.inverse.inverse.config.invert
+
+    def test_dotted_field_key_and_inverse_target_key_swap(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(field_key="obs.raw", target_key="obs.norm"),
+            mean=jnp.array(2.0),
+            std=jnp.array(4.0),
+            name="nested_std",
+        )
+        elem = Element(data={"obs": {"raw": jnp.array([2.0, 10.0])}, "meta": jnp.array([7])})
+        fwd = op.apply(elem)
+        # Exact power-of-two arithmetic: (2-2)/4 = 0, (10-2)/4 = 2.
+        np.testing.assert_array_equal(
+            np.asarray(fwd.data["obs"]["norm"]), np.array([0.0, 2.0], dtype=np.float32)
+        )
+        inv = op.inverse
+        assert inv.name == "nested_std"
+        assert inv.config.field_key == "obs.norm"
+        assert inv.config.target_key == "obs.raw"
+        back = inv.apply(fwd)
+        np.testing.assert_array_equal(
+            np.asarray(back.data["obs"]["raw"]), np.array([2.0, 10.0], dtype=np.float32)
+        )
+
+    def test_subtree_mode_transforms_selected_leaves_and_leaves_unselected_maybe(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(subtree={"input": None, "target": None}),
+            mean=jnp.array(2.0),
+            std=jnp.array(4.0),
+        )
+        elem = Element(
+            data={
+                "input": jnp.array([2.0, 6.0]),
+                "target": jnp.array([-2.0, 10.0]),
+                "aux": Maybe(jnp.array([9.0]), jnp.array(True)),
+            }
+        )
+        out = op.apply(elem)
+        np.testing.assert_array_equal(
+            np.asarray(out.data["input"]), np.array([0.0, 1.0], dtype=np.float32)
+        )
+        np.testing.assert_array_equal(
+            np.asarray(out.data["target"]), np.array([-1.0, 2.0], dtype=np.float32)
+        )
+        assert isinstance(out.data["aux"], Maybe)
+
+        bad_elem = Element(
+            data={"input": Maybe(jnp.array([2.0]), jnp.array(True)), "target": jnp.array([2.0])}
+        )
+        with pytest.raises(TypeError, match="Maybe"):
+            op.apply(bad_elem)
+
+    def test_full_tree_mode_standardizes_all_leaves_and_refuses_maybe(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(),
+            mean=jnp.array(2.0),
+            std=jnp.array(4.0),
+        )
+        elem = Element(data={"a": jnp.array([2.0, 6.0]), "b": jnp.array([-2.0, 10.0])})
+        out = op.apply(elem)
+        # Exact power-of-two arithmetic.
+        np.testing.assert_array_equal(
+            np.asarray(out.data["a"]), np.array([0.0, 1.0], dtype=np.float32)
+        )
+        np.testing.assert_array_equal(
+            np.asarray(out.data["b"]), np.array([-1.0, 2.0], dtype=np.float32)
+        )
+        back = op.inverse.apply(out)
+        np.testing.assert_array_equal(np.asarray(back.data["a"]), np.asarray(elem.data["a"]))
+        np.testing.assert_array_equal(np.asarray(back.data["b"]), np.asarray(elem.data["b"]))
+
+        with pytest.raises(TypeError, match="Maybe"):
+            op.apply(Element(data={"a": Maybe(jnp.array([2.0]), jnp.array(True))}))
+
+    def test_nnx_jit_split_merge_and_jax_grad(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(field_key="x"),
+            mean=jnp.array([1.0, -3.0]),
+            std=jnp.array([2.0, 4.0]),
+        )
+        x = jnp.array([[3.0, 5.0], [1.0, -3.0]], dtype=jnp.float32)
+        batch = _make_batch(x)
+
+        @nnx.jit
+        def run_both(mod: StandardizeOperator, b: Batch) -> jax.Array:
+            return mod.inverse(mod(b)).data["x"]
+
+        recovered = run_both(op, batch)
+        # Exact dyadic float32 values: 1, -3, 2, 4, 3, 5.
+        np.testing.assert_array_equal(np.asarray(recovered), np.asarray(x))
+
+        graphdef, state = nnx.split(op)
+        restored_op = nnx.merge(graphdef, state)
+        np.testing.assert_array_equal(
+            np.asarray(restored_op.transform(x)), np.asarray(op.transform(x))
+        )
+
+        # Exact derivatives of transform (1/std) and inverse_transform (std).
+        grad_fwd = jax.grad(lambda v: jnp.sum(op.transform(v)))(x)
+        grad_inv = jax.grad(lambda v: jnp.sum(op.inverse_transform(v)))(x)
+        np.testing.assert_array_equal(
+            np.asarray(grad_fwd), np.array([[0.5, 0.25], [0.5, 0.25]], dtype=np.float32)
+        )
+        np.testing.assert_array_equal(
+            np.asarray(grad_inv), np.array([[2.0, 4.0], [2.0, 4.0]], dtype=np.float32)
+        )
+
+    def test_graph_mode_false_compatibility(self) -> None:
+        env = {**os.environ, "NNX_GRAPH_MODE": "false", "JAX_PLATFORMS": "cpu"}
+        script = (
+            "import jax, jax.numpy as jnp; "
+            "from flax import nnx; "
+            "from datarax.core import batch_ops; "
+            "from datarax.operators import StandardizeOperator, StandardizeOperatorConfig; "
+            "op = StandardizeOperator(StandardizeOperatorConfig(field_key='x'), "
+            "mean=jnp.array([1.0, 2.0]), std=jnp.array([2.0, 4.0])); "
+            "b = batch_ops.from_arrays({'x': jnp.array([[3.0, 6.0]])}); "
+            "fn = nnx.jit(lambda m, batch: m.inverse(m(batch)).data['x']); "
+            "out = fn(op, b); "
+            "assert jnp.allclose(out, jnp.array([[3.0, 6.0]]))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"NNX_GRAPH_MODE=false failed: {result.stderr}"
