@@ -22,6 +22,7 @@ from datarax.samplers.sliding_window_sampler import (
     SlidingWindowSampler,
     SlidingWindowSamplerConfig,
 )
+from datarax.samplers.temporal_split import temporal_split, TemporalSplit
 
 
 __all__ = [
@@ -38,4 +39,7 @@ __all__ = [
     "ShuffleSamplerConfig",
     "SlidingWindowSampler",
     "SlidingWindowSamplerConfig",
+    # Chronological splitting
+    "TemporalSplit",
+    "temporal_split",
 ]

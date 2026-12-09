@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constant-feature detection (`var <= n*eps*var + (n*|mean|*eps)^2`), and stored-dtype
   finite/normal validation at construction and in `set_statistics`.
 
+- `temporal_split` and `TemporalSplit` (`datarax.samplers`): leakage-safe chronological
+  window-start splitting returning `O(1)` exact `range` progressions (arbitrary-precision
+  integers, hashable and equality-comparable `TemporalSplit`, native Grain `MapDataset`
+  indexing), strict `operator.index` integer validation (rejecting `bool` and `float`),
+  non-empty partition guards, configurable autocorrelation purge `gap`, and exact
+  discarded-window accounting.
+
 - The `images` extra (`opencv-python-headless>=5.0.0.93`, also in `all`, `all-cpu` and
   `all-macos`). TFDS decodes images with OpenCV whenever `cv2` imports, so with the extra both
   TFDS sources decode with OpenCV, whose decode releases the GIL: a CIFAR-10 record in 27 us
