@@ -1,4 +1,4 @@
-"""Reversible standardization operator with scale-relative zero-variance fail-fast.
+"""Reversible standardization operator with Chan-Golub-LeVeque constant-feature detection.
 
 Provides :class:`StandardizeOperator` and :class:`StandardizeOperatorConfig` for
 deterministic affine standardization ``(x - mean) / std`` and its exact inverse
@@ -12,10 +12,9 @@ values change.
 from __future__ import annotations
 
 import dataclasses
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import jax
 import jax.numpy as jnp
@@ -24,6 +23,7 @@ from flax import nnx
 from jax import core as jax_core
 from jax.typing import ArrayLike
 from jaxtyping import PyTree
+from numpy.typing import ArrayLike as NumpyArrayLike
 
 from datarax.core.config import OperatorConfig
 from datarax.core.element_batch import Element
@@ -33,14 +33,8 @@ from datarax.core.operator import OperatorModule
 from datarax.operators.map_operator import _is_maybe, MapOperator
 
 
-# Conservative relative threshold for caller-supplied statistics when sample
-# count N is unknown; from_data additionally applies the N-dependent
-# Chan-Golub-LeVeque / scikit-learn _is_constant_feature bound.
-DEGENERATE_RELATIVE_TOLERANCE: float = 1e-12
-# Trace-scale magnitude floor so small-unit physical quantities (e.g. 1e-13)
-# retain scale-relative variance checks while exact zero-mean zero-std channels
-# are still rejected.
-DEFAULT_ABS_MEAN_FLOOR: float = 1e-30
+ConstantFeaturePolicy = Literal["raise", "unit_scale"]
+_CONSTANT_FEATURE_POLICIES: tuple[str, ...] = ("raise", "unit_scale")
 _CHAN_WELFORD_CHUNK_ELEMENTS: int = 1 << 20  # ~8 MiB per float64 chunk
 
 
@@ -75,28 +69,27 @@ def _validate_mean_std(
     mean: ArrayLike,
     std: ArrayLike,
     *,
-    relative_tolerance: float,
-    abs_mean_floor: float,
+    target_dtype: jnp.dtype | None = None,
 ) -> tuple[jax.Array, jax.Array]:
     """Convert and validate concrete ``(mean, std)`` statistics on host.
 
-    Validates in host ``float64`` first, casts to the resolved storage dtype
-    (at least ``float32``), and re-checks finiteness and normal range in the
-    stored dtype so subnormal underflow (e.g. ``1e-40``) and overflow
-    (e.g. ``1e39``) fail fast.
+    Validates finiteness and strict positivity in host ``float64`` first, casts
+    to the resolved storage dtype (at least ``float32``), and re-checks
+    finiteness and normal range in the stored dtype so subnormal underflow
+    (e.g. ``1e-40``) and overflow (e.g. ``1e39``) fail fast.
 
     Args:
         mean: Per-feature or per-channel mean array.
         std: Per-feature or per-channel standard deviation array.
-        relative_tolerance: Scale-relative zero-variance floor.
-        abs_mean_floor: Minimum magnitude floor applied to ``|mean|``.
+        target_dtype: Optional explicit floating storage dtype.
 
     Returns:
         Validated ``(mean, std)`` as floating JAX arrays.
 
     Raises:
         ValueError: If inputs are JAX tracers, shapes differ, values are
-            non-finite, or any entry has zero, degenerate, or underflowing std.
+            non-finite, or any entry has non-positive, subnormal, or
+            overflowing std.
     """
     if isinstance(mean, jax_core.Tracer) or isinstance(std, jax_core.Tracer):
         msg = "StandardizeOperator statistics must be concrete host values, not JAX tracers"
@@ -110,43 +103,102 @@ def _validate_mean_std(
     if not (np.all(np.isfinite(mean_host)) and np.all(np.isfinite(std_host))):
         msg = "mean and std must contain only finite values"
         raise ValueError(msg)
-    if np.any(std_host < 0.0):
-        msg = "std must be non-negative"
-        raise ValueError(msg)
-    scale = np.maximum(np.abs(mean_host), abs_mean_floor)
-    degenerate = np.flatnonzero(std_host <= relative_tolerance * scale)
-    if degenerate.size > 0:
-        msg = (
-            f"indices {degenerate.tolist()} have zero or degenerate variance "
-            f"(std <= {relative_tolerance:g} * max(|mean|, {abs_mean_floor:g}))"
-        )
+    non_positive = np.flatnonzero(std_host <= 0.0)
+    if non_positive.size > 0:
+        msg = f"indices {non_positive.tolist()} have zero or non-positive std"
         raise ValueError(msg)
 
-    target_dtype = jnp.promote_types(_storage_dtype(mean), _storage_dtype(std))
-    mean_arr = jnp.asarray(mean_host, dtype=target_dtype)
-    std_arr = jnp.asarray(std_host, dtype=target_dtype)
-    _check_stored_dtype_finite_normal(mean_arr, std_arr, target_dtype)
+    resolved_dtype = (
+        jnp.promote_types(_storage_dtype(mean), _storage_dtype(std))
+        if target_dtype is None
+        else target_dtype
+    )
+    mean_arr = jnp.asarray(mean_host, dtype=resolved_dtype)
+    std_arr = jnp.asarray(std_host, dtype=resolved_dtype)
+    _check_stored_dtype_finite_normal(mean_arr, std_arr, resolved_dtype)
     return mean_arr, std_arr
 
 
-def _check_sample_constant_features(mean64: np.ndarray, std64: np.ndarray, n_samples: int) -> None:
-    """Reject constant features using the N-dependent Chan-Golub-LeVeque bound.
+def _handle_sample_constant_features(
+    mean64: np.ndarray,
+    std64: np.ndarray,
+    n_samples: int,
+    *,
+    constant_features: ConstantFeaturePolicy,
+) -> np.ndarray:
+    """Detect constant features via the Chan-Golub-LeVeque bound and apply policy.
 
-    Follows scikit-learn's ``_is_constant_feature``: a column of ``n`` identical
-    float64 values can accumulate summation residue with variance up to
-    ``n * eps * var + (n * |mean| * eps)^2``. This check is homogeneous in the
-    data's units and catches constant float64 columns at arbitrary sample counts.
+    Follows scikit-learn's ``_is_constant_feature`` (Chan, Golub & LeVeque 1983):
+    a column of ``n`` identical float64 values can accumulate summation residue
+    with variance up to ``n * eps * var + (n * |mean| * eps)^2``. This bound is
+    homogeneous in the data's units and stays fixed regardless of policy.
+
+    When ``constant_features == "raise"``, raises ``ValueError`` (matching
+    ``torchvision.transforms.functional.normalize``). When
+    ``constant_features == "unit_scale"``, substitutes ``1.0`` on detected
+    constant entries (matching scikit-learn ``_handle_zeros_in_scale`` and
+    TensorFlow Transform ``scale_to_z_score``).
     """
     eps64 = float(np.finfo(np.float64).eps)
     var64 = std64**2
     bound = n_samples * eps64 * var64 + (n_samples * np.abs(mean64) * eps64) ** 2
-    constant = np.flatnonzero(var64 <= bound)
-    if constant.size > 0:
+    is_constant = var64 <= bound
+    constant_idx = np.flatnonzero(is_constant)
+    if constant_idx.size == 0:
+        return std64
+    if constant_features == "raise":
         msg = (
-            f"indices {constant.tolist()} have zero or degenerate variance "
+            f"indices {constant_idx.tolist()} have zero or degenerate variance "
             f"(constant within float64 summation bound for n={n_samples})"
         )
         raise ValueError(msg)
+    return np.where(is_constant, 1.0, std64)
+
+
+def _resolve_fit_dtypes(arr_host: np.ndarray) -> tuple[Any, np.dtype[Any], jnp.dtype]:
+    """Resolve canonical device dtype, apply working dtype, and storage dtype.
+
+    Matches :func:`datarax.core.spec.device_spec` and :meth:`StandardizeOperator._apply_array`
+    so :meth:`StandardizeOperator.from_data` fits on the exact numeric values ``apply`` will
+    compute with, while refusing integer arrays whose canonical JAX cast would silently wrap.
+    """
+    raw_dtype = arr_host.dtype
+    is_float = bool(jnp.issubdtype(raw_dtype, jnp.floating))
+    is_int = bool(jnp.issubdtype(raw_dtype, jnp.integer))
+    if not (is_float or is_int):
+        msg = (
+            f"StandardizeOperator.from_data requires real integer or floating data, got {raw_dtype}"
+        )
+        raise TypeError(msg)
+
+    canon_dtype = jax.dtypes.canonicalize_dtype(raw_dtype)
+    if is_int and canon_dtype != raw_dtype:
+        info = np.iinfo(np.dtype(canon_dtype))
+        if int(np.min(arr_host)) < info.min or int(np.max(arr_host)) > info.max:
+            msg = (
+                f"integer data of dtype {raw_dtype} has values outside canonical JAX dtype "
+                f"{canon_dtype} range [{info.min}, {info.max}]; enable jax_enable_x64 or "
+                "rescale before fitting"
+            )
+            raise ValueError(msg)
+
+    storage_dtype = (
+        jnp.dtype(jnp.float64)
+        if (canon_dtype == jnp.float64 and jax.config.jax_enable_x64)
+        else jnp.dtype(jnp.float32)
+    )
+    work_dtype = np.dtype(jnp.result_type(canon_dtype, storage_dtype, jnp.float32))
+    return canon_dtype, work_dtype, storage_dtype
+
+
+def _as_fit_float64(
+    chunk: np.ndarray, *, canon_dtype: Any, work_dtype: np.dtype[Any]
+) -> np.ndarray:
+    """Cast a host chunk through canonical device dtype and apply working dtype to float64."""
+    arr = chunk if chunk.dtype == canon_dtype else chunk.astype(canon_dtype)
+    if arr.dtype != work_dtype:
+        arr = arr.astype(work_dtype)
+    return arr if arr.dtype == np.float64 else arr.astype(np.float64)
 
 
 def _normalize_reduce_axes(ndim: int, reduce_axes: int | tuple[int, ...]) -> tuple[int, ...]:
@@ -170,14 +222,23 @@ def _normalize_reduce_axes(ndim: int, reduce_axes: int | tuple[int, ...]) -> tup
 
 
 def _chunked_chan_welford(
-    arr_host: np.ndarray, axes: tuple[int, ...], chunk_rows: int
+    arr_host: np.ndarray,
+    axes: tuple[int, ...],
+    chunk_rows: int,
+    *,
+    canon_dtype: Any,
+    work_dtype: np.dtype[Any],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Merge per-chunk float64 statistics via Chan, Golub & LeVeque (1983, Eq. 1.5a-b)."""
     n_total = 0
     mean_acc: np.ndarray | None = None
     m2_acc: np.ndarray | None = None
     for start in range(0, arr_host.shape[0], chunk_rows):
-        chunk = np.asarray(arr_host[start : start + chunk_rows], dtype=np.float64)
+        chunk = _as_fit_float64(
+            arr_host[start : start + chunk_rows],
+            canon_dtype=canon_dtype,
+            work_dtype=work_dtype,
+        )
         n_b = int(np.prod([chunk.shape[a] for a in axes]))
         mean_b = np.mean(chunk, axis=axes, keepdims=True)
         m2_b = np.sum((chunk - mean_b) ** 2, axis=axes, keepdims=True)
@@ -196,7 +257,11 @@ def _chunked_chan_welford(
 
 
 def _chan_welford_mean_std(
-    arr_host: np.ndarray, axes: tuple[int, ...]
+    arr_host: np.ndarray,
+    axes: tuple[int, ...],
+    *,
+    canon_dtype: Any,
+    work_dtype: np.dtype[Any],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute population ``(mean, std)`` in float64 via chunked Chan-Welford."""
     if arr_host.size == 0:
@@ -207,20 +272,19 @@ def _chan_welford_mean_std(
         elems_per_row = max(1, int(np.prod(arr_host.shape[1:])))
         chunk_rows = max(1, _CHAN_WELFORD_CHUNK_ELEMENTS // elems_per_row)
         if chunk_rows < arr_host.shape[0]:
-            return _chunked_chan_welford(arr_host, axes, chunk_rows)
+            return _chunked_chan_welford(
+                arr_host,
+                axes,
+                chunk_rows,
+                canon_dtype=canon_dtype,
+                work_dtype=work_dtype,
+            )
 
-    arr64 = np.asarray(arr_host, dtype=np.float64)
+    arr64 = _as_fit_float64(arr_host, canon_dtype=canon_dtype, work_dtype=work_dtype)
     mean64 = np.mean(arr64, axis=axes, keepdims=True)
     m2_64 = np.sum((arr64 - mean64) ** 2, axis=axes, keepdims=True)
     n_elem = int(np.prod([arr64.shape[a] for a in axes]))
     return mean64, np.sqrt(m2_64 / n_elem)
-
-
-def _validate_non_negative_finite(value: float, name: str) -> None:
-    """Validate that a scalar float threshold is finite and non-negative."""
-    if not math.isfinite(value) or value < 0.0:
-        msg = f"{name} must be finite and non-negative, got {value}"
-        raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -236,28 +300,20 @@ class StandardizeOperatorConfig(OperatorConfig):
         subtree: Optional nested dict mask with ``None`` leaves marking paths to
             transform (matching :class:`MapOperatorConfig` ``subtree`` syntax).
             Mutually exclusive with ``field_key``.
-        relative_tolerance: Scale-relative zero-variance fail-fast threshold
-            (``std <= relative_tolerance * max(|mean|, abs_mean_floor)``).
-        abs_mean_floor: Lower magnitude floor applied to ``|mean|`` in the
-            degenerate-variance guard (default ``1e-30``).
         invert: When ``True``, applies the inverse transform ``z * std + mean``.
     """
 
     field_key: str | None = None
     target_key: str | None = None
     subtree: PyTree | None = None
-    relative_tolerance: float = DEGENERATE_RELATIVE_TOLERANCE
-    abs_mean_floor: float = DEFAULT_ABS_MEAN_FLOOR
     invert: bool = False
 
     def __post_init__(self) -> None:
-        """Validate deterministic-only, targeting, and tolerance invariants."""
+        """Validate deterministic-only and field-targeting invariants."""
         super().__post_init__()
         if self.stochastic:
             msg = "StandardizeOperator is strictly deterministic; set stochastic=False"
             raise ValueError(msg)
-        _validate_non_negative_finite(self.relative_tolerance, "relative_tolerance")
-        _validate_non_negative_finite(self.abs_mean_floor, "abs_mean_floor")
         if self.target_key is not None and self.field_key is None:
             msg = "target_key requires field_key to be set"
             raise ValueError(msg)
@@ -272,10 +328,9 @@ class StandardizeOperator(OperatorModule):
     Maps ``x -> (x - mean) / std`` in forward mode and ``z -> z * std + mean``
     in inverse mode (accessible via :attr:`inverse`). Statistics are stored in
     :class:`OperatorModule`'s ``nnx.Variable`` statistics container in at least
-    ``float32`` precision and checked against degenerate variance at
-    construction and on every :meth:`set_statistics` update (cf. scikit-learn
-    ``StandardScaler``; refuses zero-variance channels rather than silently
-    substituting a unit scale).
+    ``float32`` precision and validated for finiteness, strict positivity, and
+    normal representability in the stored dtype at construction and on every
+    :meth:`set_statistics` update.
     """
 
     def __init__(
@@ -303,12 +358,7 @@ class StandardizeOperator(OperatorModule):
         if _validated:
             mean_arr, std_arr = jnp.asarray(mean), jnp.asarray(std)
         else:
-            mean_arr, std_arr = _validate_mean_std(
-                mean,
-                std,
-                relative_tolerance=config.relative_tolerance,
-                abs_mean_floor=config.abs_mean_floor,
-            )
+            mean_arr, std_arr = _validate_mean_std(mean, std)
         super().__init__(
             config,
             rngs=rngs,
@@ -318,47 +368,79 @@ class StandardizeOperator(OperatorModule):
         self.config: StandardizeOperatorConfig = config
 
     @classmethod
-    def from_data(
+    def from_data(  # noqa: DOC503  # TypeError raised by _resolve_fit_dtypes
         cls,
-        data: ArrayLike,
+        data: ArrayLike | NumpyArrayLike,
         *,
         reduce_axes: int | tuple[int, ...] = 0,
         keepdims: bool = False,
         squeeze_batch_axis: bool = False,
+        constant_features: ConstantFeaturePolicy = "raise",
         config: StandardizeOperatorConfig | None = None,
         rngs: nnx.Rngs | None = None,
         name: str | None = None,
     ) -> StandardizeOperator:
         """Fit a :class:`StandardizeOperator` on training data only.
 
-        Computes population ``mean`` and ``std`` in float64 on host using
-        chunked Chan-Welford merges (Chan, Golub & LeVeque 1983), stores
-        statistics in at least ``float32`` (``float64`` when ``data`` is
-        ``float64`` and ``jax.enable_x64`` is active), and fails fast if any
-        entry is constant within the sample-count-dependent float64 summation
-        bound (cf. scikit-learn ``_is_constant_feature``) or fails the
-        scale-relative and stored-dtype guards.
+        Converts ``data`` to the canonical JAX dtype and floating working dtype
+        that :meth:`apply` computes with (matching :func:`datarax.core.spec.device_spec`,
+        and refusing integer inputs whose canonical cast would wrap), computes
+        population ``mean`` and ``std`` in float64 on host using chunked
+        Chan-Welford merges (Chan, Golub & LeVeque 1983), and detects constant
+        entries using the sample-count-dependent float64 summation bound
+        (scikit-learn ``_is_constant_feature``).
 
         Args:
-            data: Training-split array.
+            data: Training-split array or sequence.
             reduce_axes: Axes over which mean and standard deviation are reduced.
             keepdims: Retain reduced axes as size-1 dimensions for broadcasting.
             squeeze_batch_axis: When ``keepdims=True`` and axis ``0`` is in
                 ``reduce_axes``, drop leading axis ``0`` so statistics broadcast
                 directly onto single-record shapes in :meth:`apply`.
+            constant_features: Policy for features detected as constant within
+                the float64 summation bound: ``"raise"`` (default, matching
+                ``torchvision.transforms.functional.normalize``) raises
+                ``ValueError``; ``"unit_scale"`` (matching scikit-learn
+                ``StandardScaler`` and TensorFlow Transform ``scale_to_z_score``)
+                substitutes ``std = 1.0`` so constant features center to ``0.0``
+                and invert cleanly.
             config: Optional operator configuration (defaults to full-tree forward).
             rngs: Optional RNGs.
             name: Optional module name.
 
         Returns:
             Fitted :class:`StandardizeOperator`.
+
+        Raises:
+            TypeError: If ``data`` has a non-numeric, boolean, or complex dtype.
+            ValueError: If ``data`` is a JAX tracer or empty, ``constant_features``
+                is invalid, integer values overflow their canonical JAX dtype, or
+                statistics are non-finite / constant under ``"raise"`` / subnormal.
         """
+        if constant_features not in _CONSTANT_FEATURE_POLICIES:
+            msg = (
+                f"constant_features must be one of {_CONSTANT_FEATURE_POLICIES}, "
+                f"got {constant_features!r}"
+            )
+            raise ValueError(msg)
+        if isinstance(data, jax_core.Tracer):
+            msg = "StandardizeOperator.from_data requires concrete host data, not a JAX tracer"
+            raise ValueError(msg)
+
         cfg = StandardizeOperatorConfig() if config is None else config
-        target_dtype = _storage_dtype(data)
         arr_host = np.asarray(data)
+        if arr_host.size == 0:
+            msg = "Cannot fit StandardizeOperator on an empty array"
+            raise ValueError(msg)
+        canon_dtype, work_dtype, target_dtype = _resolve_fit_dtypes(arr_host)
         axes = _normalize_reduce_axes(arr_host.ndim, reduce_axes)
         n_samples = int(np.prod([arr_host.shape[a] for a in axes]))
-        mean64, std64 = _chan_welford_mean_std(arr_host, axes)
+        mean64, std64 = _chan_welford_mean_std(
+            arr_host,
+            axes,
+            canon_dtype=canon_dtype,
+            work_dtype=work_dtype,
+        )
 
         if not keepdims:
             mean64 = np.squeeze(mean64, axis=axes)
@@ -367,17 +449,13 @@ class StandardizeOperator(OperatorModule):
             mean64 = np.squeeze(mean64, axis=0)
             std64 = np.squeeze(std64, axis=0)
 
-        _check_sample_constant_features(mean64, std64, n_samples)
-        mean_arr, std_arr = _validate_mean_std(
+        std64 = _handle_sample_constant_features(
             mean64,
             std64,
-            relative_tolerance=cfg.relative_tolerance,
-            abs_mean_floor=cfg.abs_mean_floor,
+            n_samples,
+            constant_features=constant_features,
         )
-        if mean_arr.dtype != target_dtype:
-            mean_arr = jnp.asarray(mean64, dtype=target_dtype)
-            std_arr = jnp.asarray(std64, dtype=target_dtype)
-            _check_stored_dtype_finite_normal(mean_arr, std_arr, target_dtype)
+        mean_arr, std_arr = _validate_mean_std(mean64, std64, target_dtype=target_dtype)
         return cls(
             cfg,
             mean=mean_arr,
@@ -394,18 +472,13 @@ class StandardizeOperator(OperatorModule):
             stats: Mapping with ``"mean"`` and ``"std"`` matching stored layout.
 
         Raises:
-            ValueError: If keys are missing, inputs are tracers, or variance is
-                zero/degenerate/underflowing.
+            ValueError: If keys are missing, inputs are tracers, or std is
+                non-positive, non-finite, or subnormal in stored dtype.
         """
         if "mean" not in stats or "std" not in stats:
             msg = "StandardizeOperator statistics must contain 'mean' and 'std'"
             raise ValueError(msg)
-        mean_arr, std_arr = _validate_mean_std(
-            stats["mean"],
-            stats["std"],
-            relative_tolerance=self.config.relative_tolerance,
-            abs_mean_floor=self.config.abs_mean_floor,
-        )
+        mean_arr, std_arr = _validate_mean_std(stats["mean"], stats["std"])
         super().set_statistics({"mean": mean_arr, "std": std_arr})
 
     def _stats_pair(self, stats: dict[str, Any] | None = None) -> tuple[jax.Array, jax.Array]:
