@@ -905,6 +905,11 @@ def test_every_python_matrix_leg_runs_its_matrix_version() -> None:
     ] == []
 
 
+CHECK_RELEASE_ACTION = (
+    "avitai/substrax/.github/actions/check-release@9c1b74f8fa3a288676adf6c2f73b54f00c581f0e"
+)
+
+
 def test_the_release_workflow_matches_stack_conventions() -> None:
     publish = yaml.safe_load((WORKFLOWS / "publish.yml").read_text())
     triggers = publish.get("on") or publish.get(True) or {}
@@ -913,9 +918,17 @@ def test_the_release_workflow_matches_stack_conventions() -> None:
 
     assert set(inputs["target"]["options"]) == {"testpypi", "pypi", "github-release"}
     assert "version_tag" in inputs
-    assert "create-github-release" in publish["jobs"]
-    assert "publish-pypi" in publish["jobs"]
-    assert "create-github-release" in publish["jobs"]["publish-pypi"]["needs"]
+    check_release = publish["jobs"]["check-release"]
+    check_uses = [str(step.get("uses", "")) for step in check_release["steps"]]
+    assert CHECK_RELEASE_ACTION in check_uses
+    assert check_release["needs"] == "build"
+    assert publish["jobs"]["create-github-release"]["needs"] == "check-release"
+    assert set(publish["jobs"]["publish-pypi"]["needs"]) == {
+        "build",
+        "check-release",
+        "create-github-release",
+    }
+    assert "needs.check-release.result == 'success'" in publish["jobs"]["publish-pypi"]["if"]
     expected_dispatch = (
         "gh workflow run publish.yml --ref vX.Y.Z -f target=github-release -f version_tag=vX.Y.Z"
     )

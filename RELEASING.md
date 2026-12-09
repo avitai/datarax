@@ -60,8 +60,11 @@ path.
    gh workflow run publish.yml --ref vX.Y.Z -f target=github-release -f version_tag=vX.Y.Z
    ```
 
-   The workflow verifies that the tag exists, creates the GitHub Release with
-   generated release notes, then publishes to PyPI.
+   The workflow builds the distributions, verifies via `check-release` that the wheel and
+   sdist agree on a single version matching both the run's `refs/tags/vX.Y.Z` ref and
+   `version_tag`, creates the GitHub Release with generated release notes, and then
+   publishes to PyPI. A published GitHub Release and a `target=pypi` dispatch run the same
+   version-to-tag check before uploading.
 
 8. Confirm the upload from a throwaway environment.
 

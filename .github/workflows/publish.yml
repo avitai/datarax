@@ -64,9 +64,33 @@ jobs:
           name: python-package-distributions
           path: dist/
 
+  # A release must run from the tag v<version> of the distributions built above; a manual
+  # github-release dispatch also names that exact tag. TestPyPI trials may run from any ref.
+  check-release:
+    name: The version matches the tag
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'release' || github.event.inputs.target == 'pypi' || github.event.inputs.target == 'github-release'
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: The version matches the tag
+        uses: avitai/substrax/.github/actions/check-release@9c1b74f8fa3a288676adf6c2f73b54f00c581f0e
+        with:
+          target: ${{ github.event.inputs.target }}
+          version-tag: ${{ github.event.inputs.version_tag }}
+
   create-github-release:
     name: Create GitHub Release
-    needs: build
+    needs: check-release
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'github-release'
 
@@ -74,23 +98,6 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Validate release tag
-        env:
-          RELEASE_TAG: ${{ github.event.inputs.version_tag }}
-        run: |
-          if [[ -z "${RELEASE_TAG}" ]]; then
-            echo "version_tag is required when target=github-release" >&2
-            exit 1
-          fi
-          git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null || {
-            echo "Release tag ${RELEASE_TAG} does not exist" >&2
-            exit 1
-          }
-
       - name: Create release with generated notes
         uses: softprops/action-gh-release@v3
         with:
@@ -128,21 +135,13 @@ jobs:
     name: Publish to PyPI
     needs:
       - build
+      - check-release
       - create-github-release
     runs-on: ubuntu-latest
     if: |
       always() &&
       needs.build.result == 'success' &&
-      (
-        github.event_name == 'release' ||
-        (
-          github.event_name == 'workflow_dispatch' &&
-          (
-            github.event.inputs.target == 'pypi' ||
-            github.event.inputs.target == 'github-release'
-          )
-        )
-      ) &&
+      needs.check-release.result == 'success' &&
       (
         needs.create-github-release.result == 'success' ||
         needs.create-github-release.result == 'skipped'

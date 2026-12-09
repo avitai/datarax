@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Aligned `.github/workflows/publish.yml` and `RELEASING.md` with the stack release workflow
-  (`target=github-release` with `version_tag` and `softprops/action-gh-release@v3`, updated
+  (`check-release` version-to-tag verification via `avitai/substrax/.github/actions/check-release`,
+  `target=github-release` with `version_tag` and `softprops/action-gh-release@v3`, updated
   workflow actions, and nightly/on-demand `macos.yml` rather than blocking release tags).
 
 ## [0.1.18] - 2026-12-09
