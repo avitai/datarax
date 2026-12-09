@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import gzip
 import os
 import struct
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -47,6 +48,12 @@ TFRECORD_CRC = struct.Struct("<I")
 
 CRC_MASK_DELTA = 0xA282EAD8
 """The constant TFRecord adds to a rotated CRC32C to mask it (TensorFlow's ``crc32c::Mask``)."""
+
+GZIP_MAGIC = b"\x1f\x8b"
+"""RFC 1952 GZIP stream magic bytes."""
+
+TFRecordCompression = Literal["auto", "none", "gzip"]
+_TFRECORD_COMPRESSIONS: tuple[str, ...] = ("auto", "none", "gzip")
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +188,108 @@ class DamagedRecordError(ValueError):
         super().__init__(f"shard file {path}: record {record} {damage}; the file is damaged")
 
 
+def _looks_like_valid_uncompressed_header(header: bytes, file_size: int) -> bool:
+    """Return True if ``header`` is a valid length-CRC-verified uncompressed TFRecord header."""
+    if len(header) < TFRECORD_HEADER.size:
+        return False
+    length, length_crc = TFRECORD_HEADER.unpack(header)
+    if masked_crc(header[:8]) != length_crc:
+        return False
+    return TFRECORD_HEADER.size + length + TFRECORD_CRC.size <= file_size
+
+
+def _read_exact(stream: Any, size: int) -> bytes:
+    """Read up to ``size`` bytes from ``stream``, looping over short buffered/gzip reads."""
+    if size == 0:
+        return b""
+    chunks: list[bytes] = []
+    remaining = size
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _iter_checked_stream(stream: Any, path: str, *, file_size: int | None) -> Iterator[bytes]:
+    """Yield CRC32C-verified TFRecord payloads sequentially from a binary stream."""
+    record = 0
+    while True:
+        header = _read_exact(stream, TFRECORD_HEADER.size)
+        if not header:
+            return
+        if len(header) < TFRECORD_HEADER.size:
+            raise DamagedRecordError(path, record, "is cut short in its frame header")
+        length, length_crc = TFRECORD_HEADER.unpack(header)
+        if masked_crc(header[:8]) != length_crc:
+            raise DamagedRecordError(path, record, "has a length that fails its CRC check")
+        if file_size is not None and stream.tell() + length + TFRECORD_CRC.size > file_size:
+            raise DamagedRecordError(
+                path, record, f"is cut short: the file ends at byte {file_size}"
+            )
+        frame = _read_exact(stream, length + TFRECORD_CRC.size)
+        if len(frame) != length + TFRECORD_CRC.size:
+            raise DamagedRecordError(path, record, "is cut short in its payload or CRC trailer")
+        data = frame[:length]
+        if masked_crc(data) != TFRECORD_CRC.unpack_from(frame, length)[0]:
+            raise DamagedRecordError(path, record, "has a payload that fails its CRC check")
+        yield data
+        record += 1
+
+
+def iter_tfrecord_records(  # noqa: DOC503  # DamagedRecordError raised by _iter_checked_stream
+    path: str | os.PathLike[str],
+    *,
+    compression: TFRecordCompression = "auto",
+) -> Iterator[bytes]:
+    """Stream CRC32C-verified TFRecord payloads from an uncompressed or GZIP shard file.
+
+    Verifies both the 8-byte length masked Castagnoli CRC32C and the payload masked
+    CRC32C on every frame (matching TensorFlow's ``RecordReader`` checks) without
+    importing TensorFlow and with ``O(record_size)`` memory. When
+    ``compression="auto"``, uncompressed TFRecord headers are verified by CRC before
+    checking for the RFC 1952 GZIP magic ``0x1f 0x8b`` so an uncompressed record whose
+    length happens to end in ``0x8b1f`` (35,615 bytes) is never misclassified as GZIP.
+
+    Args:
+        path: Path to a ``.tfrecord`` or ``.tfrecord.gz`` shard file.
+        compression: ``"auto"`` (default), ``"none"``, or ``"gzip"``.
+
+    Yields:
+        Verified raw payload bytes for each record in shard order.
+
+    Raises:
+        ValueError: If ``compression`` is not one of ``("auto", "none", "gzip")``.
+        DamagedRecordError: If any frame header, length CRC, payload length, or
+            payload CRC fails verification.
+    """
+    if compression not in _TFRECORD_COMPRESSIONS:
+        msg = f"compression must be one of {_TFRECORD_COMPRESSIONS}, got {compression!r}"
+        raise ValueError(msg)
+
+    path_str = os.fspath(path)
+    use_gzip = compression == "gzip"
+    if compression == "auto":
+        with Path(path_str).open("rb") as probe:
+            file_size = os.fstat(probe.fileno()).st_size
+            prefix = probe.read(TFRECORD_HEADER.size)
+        use_gzip = (
+            not _looks_like_valid_uncompressed_header(prefix, file_size)
+            and prefix[:2] == GZIP_MAGIC
+        )
+
+    if use_gzip:
+        with gzip.open(path_str, "rb") as gz_stream:
+            yield from _iter_checked_stream(gz_stream, path_str, file_size=None)
+        return
+
+    with Path(path_str).open("rb") as raw_stream:
+        file_size = os.fstat(raw_stream.fileno()).st_size
+        yield from _iter_checked_stream(raw_stream, path_str, file_size=file_size)
+
+
 def record_index(path: str) -> ShardIndex:
     """The payload offset and length of every record in a TFRecord file, from its frame headers.
 
@@ -198,6 +307,7 @@ def record_index(path: str) -> ShardIndex:
         The shard's index.
 
     Raises:
+        ValueError: If the shard file is GZIP-compressed (use :func:`iter_tfrecord_records`).
         DamagedRecordError: If a frame's length fails its CRC check or the file ends inside it.
     """
     payloads, lengths, position = [], [], 0
@@ -206,11 +316,25 @@ def record_index(path: str) -> ShardIndex:
         while header := pread(file, TFRECORD_HEADER.size, position):
             record = len(lengths)
             if len(header) < TFRECORD_HEADER.size:
+                if record == 0 and header[:2] == GZIP_MAGIC:
+                    msg = (
+                        f"shard file {path} is GZIP-compressed; use "
+                        "iter_tfrecord_records(path, compression='auto') for sequential "
+                        "CRC-verified streaming instead of random-access indexing"
+                    )
+                    raise ValueError(msg)
                 raise DamagedRecordError(
                     path, record, f"is cut short: the file ends at byte {size}"
                 )
             length, length_crc = TFRECORD_HEADER.unpack(header)
             if masked_crc(header[:8]) != length_crc:
+                if record == 0 and header[:2] == GZIP_MAGIC:
+                    msg = (
+                        f"shard file {path} is GZIP-compressed; use "
+                        "iter_tfrecord_records(path, compression='auto') for sequential "
+                        "CRC-verified streaming instead of random-access indexing"
+                    )
+                    raise ValueError(msg)
                 raise DamagedRecordError(path, record, "has a length that fails its CRC check")
             end = position + TFRECORD_HEADER.size + length + TFRECORD_CRC.size
             if end > size:

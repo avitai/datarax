@@ -4,7 +4,13 @@ __all__: list[str]
 
 from ._disk_provenance import DiskProvenance as DiskProvenance
 from ._source_base import StreamingSourceBase as StreamingSourceBase
-from ._tfrecord import DamagedRecordError as DamagedRecordError
+from ._tfrecord import (
+    DamagedRecordError as DamagedRecordError,
+    iter_tfrecord_records as iter_tfrecord_records,
+    payload as payload,
+    record_index as record_index,
+    ShardIndex as ShardIndex,
+)
 from .array_record_source import (
     ArrayRecordSourceConfig as ArrayRecordSourceConfig,
     ArrayRecordSourceModule as ArrayRecordSourceModule,
