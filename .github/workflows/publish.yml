@@ -1,17 +1,16 @@
-# Publish to PyPI when a GitHub Release is created
-# Uses Trusted Publishers (OIDC) - no API tokens needed!
+# Publish to PyPI when a GitHub Release is created.
 #
-# Setup required on PyPI (https://pypi.org/manage/project/datarax/settings/publishing/):
-#    - Owner: avitai
-#    - Repository: datarax
-#    - Workflow name: publish.yml
-#    - Environment: pypi
+# PyPI trusted publishing must trust:
+#   Owner: avitai
+#   Repository: datarax
+#   Workflow name: publish.yml
+#   Environment: pypi
 #
-# Setup required on TestPyPI (https://test.pypi.org/manage/project/datarax/settings/publishing/):
-#    - Owner: avitai
-#    - Repository: datarax
-#    - Workflow name: publish.yml
-#    - Environment: testpypi
+# TestPyPI trusted publishing must trust:
+#   Owner: avitai
+#   Repository: datarax
+#   Workflow name: publish.yml
+#   Environment: testpypi
 
 name: Publish to PyPI
 
@@ -19,17 +18,21 @@ on:
   release:
     types: [published]
 
-  # Allow manual trigger for testing
   workflow_dispatch:
     inputs:
       target:
-        description: 'Target repository'
+        description: "Target operation"
         required: true
-        default: 'testpypi'
+        default: "testpypi"
         type: choice
         options:
           - testpypi
           - pypi
+          - github-release
+      version_tag:
+        description: "Existing vX.Y.Z tag for target=github-release"
+        required: false
+        type: string
 
 jobs:
   build:
@@ -37,10 +40,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -56,10 +59,43 @@ jobs:
         run: twine check --strict dist/*
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: python-package-distributions
           path: dist/
+
+  create-github-release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'github-release'
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.version_tag }}
+        run: |
+          if [[ -z "${RELEASE_TAG}" ]]; then
+            echo "version_tag is required when target=github-release" >&2
+            exit 1
+          fi
+          git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null || {
+            echo "Release tag ${RELEASE_TAG} does not exist" >&2
+            exit 1
+          }
+
+      - name: Create release with generated notes
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.event.inputs.version_tag }}
+          generate_release_notes: true
 
   publish-testpypi:
     name: Publish to TestPyPI
@@ -72,11 +108,11 @@ jobs:
       url: https://test.pypi.org/project/datarax/
 
     permissions:
-      id-token: write  # Required for trusted publishing
+      id-token: write
 
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: python-package-distributions
           path: dist/
@@ -90,21 +126,38 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: build
+    needs:
+      - build
+      - create-github-release
     runs-on: ubuntu-latest
-    # Only publish to PyPI on release OR manual dispatch to pypi
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'pypi')
+    if: |
+      always() &&
+      needs.build.result == 'success' &&
+      (
+        github.event_name == 'release' ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          (
+            github.event.inputs.target == 'pypi' ||
+            github.event.inputs.target == 'github-release'
+          )
+        )
+      ) &&
+      (
+        needs.create-github-release.result == 'success' ||
+        needs.create-github-release.result == 'skipped'
+      )
 
     environment:
       name: pypi
       url: https://pypi.org/project/datarax/
 
     permissions:
-      id-token: write  # Required for trusted publishing
+      id-token: write
 
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: python-package-distributions
           path: dist/

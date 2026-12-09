@@ -1,9 +1,12 @@
 # Releasing Datarax
 
-Datarax publishes through `.github/workflows/publish.yml`. No commit or tag push
-creates a release by itself: publishing a GitHub Release runs the PyPI upload with
-trusted publishing, and a manual `workflow_dispatch` run can target TestPyPI or
-PyPI directly. Release timing and versioning stay under operator control.
+Datarax publishes through `.github/workflows/publish.yml` with PyPI trusted
+publishing. No commit or tag push creates a release by itself. Release timing and
+versioning stay under operator control. The manual `target=github-release` workflow
+path creates a GitHub Release for an explicit existing tag with
+`softprops/action-gh-release@v3` and `generate_release_notes: true`, then
+publishes to PyPI. Publishing an existing GitHub Release also runs the PyPI upload
+path.
 
 ## Release Checklist
 
@@ -14,7 +17,8 @@ PyPI directly. Release timing and versioning stay under operator control.
    ```
 
 2. Bump `version` in `pyproject.toml` (the one source of the version; `datarax.__version__`
-   reads it from the installed package) and run `uv lock`, which records the project's version.
+   reads it from the installed package), then run `uv lock` so the lock records it and
+   `uv sync --locked --inexact` so the editable install reports it.
 3. Update `CHANGELOG.md` by moving unreleased entries under the new version and
    date.
 4. Run the release checks.
@@ -28,44 +32,58 @@ PyPI directly. Release timing and versioning stay under operator control.
    uv run twine check --strict dist/*
    ```
 
-5. Commit the version and changelog updates, push, and read CI at the job level
-   for that commit. Every workflow must be green before the tag exists.
-6. Run the macOS workflow on the release commit on `main` and wait for it to pass. No push or pull
-   request runs on macOS, so this is the release's macOS check.
+5. Commit the version, lock, and changelog updates on a branch and open a pull request. `main`
+   changes only through a pull request whose blocking checks passed, merged by rebase:
 
    ```bash
-   gh workflow run macos.yml --ref main
-   gh run watch "$(gh run list --workflow macos.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+   gh pr create --base main --fill
+   gh pr merge --rebase   # once its checks have passed
    ```
 
-7. Create and push an annotated tag from the exact release commit.
+   macOS validation runs separately on the nightly schedule (`macos.yml`, 05:00 UTC when `main`
+   moves) and on manual dispatch, rather than blocking each release cut.
+
+6. Pull `main` and create and push an annotated tag on the exact merged release commit. Only the
+   tag is pushed: `main` itself changes only through pull requests.
 
    ```bash
+   git switch main
+   git pull --ff-only
    target_sha=$(git rev-parse HEAD)
-   git tag -a vX.Y.Z -m "datarax X.Y.Z"
-   git push origin main vX.Y.Z
+   git tag -a vX.Y.Z -m "datarax X.Y.Z" "$target_sha"
+   git push origin vX.Y.Z
    ```
 
-8. Create the GitHub Release from the tag with generated notes.
+7. Run `Publish to PyPI` from the tag, with `target=github-release` and `version_tag=vX.Y.Z`:
 
    ```bash
-   gh release create vX.Y.Z --target "$target_sha" --generate-notes
+   gh workflow run publish.yml --ref vX.Y.Z -f target=github-release -f version_tag=vX.Y.Z
    ```
 
-   Publishing the release triggers the build and the PyPI upload.
+   The workflow verifies that the tag exists, creates the GitHub Release with
+   generated release notes, then publishes to PyPI.
 
-9. Confirm the upload from a throwaway environment.
+8. Confirm the upload from a throwaway environment.
 
    ```bash
    uv venv /tmp/datarax-smoke && uv pip install --python /tmp/datarax-smoke datarax==X.Y.Z
    ```
 
+## Manual Release Recovery
+
+If the manual generated-release workflow is interrupted before creating the
+GitHub Release, create the release from the exact tagged commit:
+
+```bash
+gh release create vX.Y.Z --target "$target_sha" --generate-notes
+```
+
+Publishing that release triggers the same PyPI upload workflow.
+
 ## TestPyPI
 
 Use the manual `workflow_dispatch` path in `publish.yml` with `target=testpypi`
-when validating the trusted publishing setup before a real release. The same
-path with `target=pypi` uploads to PyPI without a GitHub Release; prefer the
-release path so the tag, the notes and the upload stay together.
+when validating the trusted publishing setup before a real release.
 
 ## PyPI Trusted Publishing
 

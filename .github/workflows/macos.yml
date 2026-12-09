@@ -1,8 +1,8 @@
 name: Datarax macOS
 
 # macOS runners are scarce and slow, so no push or pull request runs on them. This workflow runs
-# the unit tests and the build on macOS nightly when main has moved, and on demand: RELEASING.md
-# runs it on the release commit before the tag.
+# the unit tests and the build on macOS nightly when main has moved, and on demand, rather than
+# blocking each release cut.
 on:
   schedule:
     - cron: "0 5 * * *" # 05:00 UTC
