@@ -50,7 +50,7 @@ license = {file = "LICENSE"}
 name = "datarax"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
-version = "0.1.17"
+version = "0.1.18"
 
 [project.optional-dependencies]
 # Platform-specific installation:
