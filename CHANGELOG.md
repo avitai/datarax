@@ -398,8 +398,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The sibling dependencies are pinned exactly: `calibrax==0.1.24` (and `calibrax[wandb]` in the
-  `wandb` extra), where the floor was 0.1.20, and `substrax==0.1.40` (and
+- The sibling dependencies are pinned exactly: `calibrax==0.1.30` (and `calibrax[wandb]` in the
+  `wandb` extra), where the floor was 0.1.20, and `substrax==0.1.45` (and
   `substrax[notebooks,testing]` in the `test` extra), where the floor was 0.1.28.
 - CI runs the unit tests in 8 shards per Python, up from 4, and splits the long-running tests
   into 3 shards, which ran as one job. Over six runs a unit leg of four shards took 13.8 to 25.0
