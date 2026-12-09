@@ -56,25 +56,98 @@ def _mixed_condition_round_trip(x: np.ndarray, mean: np.ndarray) -> float:
 
 
 class TestStandardizeOperatorValidation:
-    """Configuration and scale-relative zero-variance fail-fast checks."""
+    """Configuration, constant-feature policy, and fit-dtype validation checks."""
 
     def test_rejects_stochastic_config(self) -> None:
         with pytest.raises(ValueError, match="deterministic"):
             StandardizeOperatorConfig(stochastic=True, stream_name="augment")
 
-    @pytest.mark.parametrize("bad_tol", [-1e-12, float("nan"), float("inf")])
-    def test_rejects_invalid_relative_tolerance(self, bad_tol: float) -> None:
-        with pytest.raises(ValueError, match="relative_tolerance"):
-            StandardizeOperatorConfig(relative_tolerance=bad_tol)
-
-    @pytest.mark.parametrize("bad_floor", [-1e-30, float("nan"), float("inf")])
-    def test_rejects_invalid_abs_mean_floor(self, bad_floor: float) -> None:
-        with pytest.raises(ValueError, match="abs_mean_floor"):
-            StandardizeOperatorConfig(abs_mean_floor=bad_floor)
+    def test_rejects_invalid_constant_features_policy(self) -> None:
+        data = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
+        with pytest.raises(ValueError, match="constant_features"):
+            StandardizeOperator.from_data(data, constant_features="epsilon")  # type: ignore[arg-type]
 
     def test_rejects_mutually_exclusive_field_key_and_subtree(self) -> None:
         with pytest.raises(ValueError, match="mutually exclusive"):
             StandardizeOperatorConfig(field_key="x", subtree={"x": None})
+
+    def test_constant_features_unit_scale_substitutes_one_and_round_trips(self) -> None:
+        rng = np.random.default_rng(0)
+        data = rng.standard_normal((16, 3)).astype(np.float32)
+        data[:, 1] = 10_000.0
+        op = StandardizeOperator.from_data(data, reduce_axes=0, constant_features="unit_scale")
+        stats = op.get_statistics()
+        assert stats is not None
+        np.testing.assert_array_equal(np.asarray(stats["std"])[1], np.float32(1.0))
+        x = jnp.asarray(data)
+        z = op.transform(x)
+        np.testing.assert_array_equal(np.asarray(z[:, 1]), np.zeros(16, dtype=np.float32))
+        back = op.inverse_transform(z)
+        np.testing.assert_array_equal(
+            np.asarray(back[:, 1]), np.full(16, 10_000.0, dtype=np.float32)
+        )
+        # Finite under nnx.jit, vmap, and grad.
+        grad_x = jax.grad(lambda v: jnp.sum(op.transform(v)))(x)
+        assert bool(jnp.all(jnp.isfinite(grad_x)))
+        np.testing.assert_array_equal(np.asarray(grad_x[:, 1]), np.ones(16, dtype=np.float32))
+
+    def test_accepts_genuine_small_sample_float64_and_large_mean_unit_scale(self) -> None:
+        with jax.enable_x64(True):
+            small_spread = 1.0 + np.linspace(0.0, 5e-13, 10, dtype=np.float64)[:, None]
+            op = StandardizeOperator.from_data(small_spread, reduce_axes=0)
+            stats = op.get_statistics()
+            assert stats is not None
+            assert stats["std"].dtype == jnp.float64
+            assert float(stats["std"][0]) > 0.0
+
+            op_large = StandardizeOperator(
+                StandardizeOperatorConfig(),
+                mean=np.array([1e15], dtype=np.float64),
+                std=np.array([1.0], dtype=np.float64),
+            )
+            assert op_large.get_statistics() is not None
+
+    def test_from_data_accepts_python_lists_and_matches_apply_dtype(self) -> None:
+        # Python lists must work (converted via np.asarray first).
+        op_list = StandardizeOperator.from_data([[1.0, 10.0], [3.0, 14.0]], reduce_axes=0)
+        stats_list = op_list.get_statistics()
+        assert stats_list is not None
+        np.testing.assert_array_equal(
+            np.asarray(stats_list["mean"]), np.array([2.0, 12.0], dtype=np.float32)
+        )
+        np.testing.assert_array_equal(
+            np.asarray(stats_list["std"]), np.array([1.0, 2.0], dtype=np.float32)
+        )
+
+        # int64 beyond int32 range must be refused while x64 is off (avoids silent wrap in apply).
+        huge_int64 = np.array([[2**40], [2**40 + 3]], dtype=np.int64)
+        with pytest.raises(ValueError, match="canonical JAX dtype"):
+            StandardizeOperator.from_data(huge_int64, reduce_axes=0)
+
+        # float64 values that collapse to constant in float32 must be detected when x64 is off.
+        collapsed = (1e8 + np.linspace(0.0, 1e-4, 1_000, dtype=np.float64))[:, None]
+        with pytest.raises(ValueError, match="zero or degenerate variance"):
+            StandardizeOperator.from_data(collapsed, reduce_axes=0)
+
+        # int32 timestamps near 1.7e9 round to float32 in apply; fitting on working dtype
+        # yields unit standardized std rather than 0.086.
+        ts = (1_700_000_000 + np.arange(1_000, dtype=np.int32))[:, None]
+        op_ts = StandardizeOperator.from_data(ts, reduce_axes=0)
+        z_ts = op_ts.transform(jnp.asarray(ts))
+        assert_forward_error(
+            jnp.std(z_ts, axis=0),
+            np.ones(1, dtype=np.float64),
+            condition=1.0,
+            what="int32 timestamp standardized std",
+        )
+
+    @pytest.mark.parametrize(
+        "bad_data",
+        [np.array([[True], [False]]), np.array([[1 + 2j], [3 + 4j]], dtype=np.complex64)],
+    )
+    def test_from_data_rejects_bool_and_complex(self, bad_data: np.ndarray) -> None:
+        with pytest.raises(TypeError, match="real integer or floating"):
+            StandardizeOperator.from_data(bad_data, reduce_axes=0)
 
     def test_rejects_constant_large_magnitude_channel(self) -> None:
         # Constant channel at magnitude 1e4 can carry floating-point rounding residue
@@ -217,8 +290,8 @@ class TestStandardizeOperatorValidation:
             mean=jnp.array([1.0, 2.0]),
             std=jnp.array([0.5, 1.5]),
         )
-        with pytest.raises(ValueError, match="zero or degenerate variance"):
-            op.set_statistics({"mean": jnp.array([1.0, 1000.0]), "std": jnp.array([0.5, 1e-10])})
+        with pytest.raises(ValueError, match="zero or non-positive std"):
+            op.set_statistics({"mean": jnp.array([1.0, 1000.0]), "std": jnp.array([0.5, 0.0])})
         stats = op.get_statistics()
         assert stats is not None
         # Exact dyadic float32 values unchanged after failed update.

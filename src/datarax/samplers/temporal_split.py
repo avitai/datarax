@@ -8,7 +8,9 @@ scikit-learn ``TimeSeriesSplit(gap=...)``).
 
 Each partition is returned as an exact ``range(first, stop, stride)`` in
 ``O(1)`` time and ``O(1)`` memory with arbitrary-precision Python integers (no
-32-bit overflow). Split boundaries use Python's half-to-even ``round()``
+32-bit overflow), and maps directly to
+``RangeSamplerConfig(start=r.start, stop=r.stop, step=r.step)``. Split
+boundaries use Python's half-to-even ``round()``
 (e.g. ``round(10 * 0.25) == 2``).
 
 When composing with Grain's ``MapDataset``, apply the chronological index
