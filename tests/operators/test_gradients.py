@@ -76,6 +76,10 @@ from datarax.operators.probabilistic_operator import (
     ProbabilisticOperatorConfig,
 )
 from datarax.operators.selector_operator import SelectorOperator, SelectorOperatorConfig
+from datarax.operators.standardize_operator import (
+    StandardizeOperator,
+    StandardizeOperatorConfig,
+)
 from datarax.pipeline.dag import name_records
 from datarax.utils import external
 from datarax.utils.external import ExternalAdapterConfig, ExternalLibraryAdapter, PureJaxAdapter
@@ -132,6 +136,13 @@ class Family:
 _INPUT_FAMILIES: dict[str, Family] = {
     "brightness": Family(_brightness),
     "contrast": Family(_contrast),
+    "standardize": Family(
+        lambda: StandardizeOperator(
+            StandardizeOperatorConfig(field_key="image"),
+            mean=jnp.array([0.4, 0.5, 0.6]),
+            std=jnp.array([0.2, 0.25, 0.3]),
+        )
+    ),
     "rotation": Family(
         lambda: RotationOperator(
             RotationOperatorConfig(

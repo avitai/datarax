@@ -35,6 +35,10 @@ from datarax.core import batch_ops
 from datarax.core.operator import OperatorModule
 from datarax.operators.modality.audio.f0_operator import CrepeF0Config, CrepeF0Operator
 from datarax.operators.modality.image import functional
+from datarax.operators.standardize_operator import (
+    StandardizeOperator,
+    StandardizeOperatorConfig,
+)
 from datarax.pipeline.dag import name_records
 from tests.scripts.script_loader import load_script
 
@@ -52,6 +56,15 @@ CASES = [
         "crepe f0",
         lambda: CrepeF0Operator(CrepeF0Config(capacity="tiny"), rngs=nnx.Rngs(0)),
         {"audio": _AUDIO},
+    ),
+    (
+        "standardize",
+        lambda: StandardizeOperator(
+            StandardizeOperatorConfig(field_key="image"),
+            mean=np.array([0.4, 0.5, 0.6], dtype=np.float32),
+            std=np.array([0.2, 0.25, 0.3], dtype=np.float32),
+        ),
+        {"image": np.full((len(generator.INDICES), 4, 4, 3), 0.5, dtype=np.float32)},
     ),
 ]
 

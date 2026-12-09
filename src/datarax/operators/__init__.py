@@ -37,6 +37,10 @@ from datarax.operators.selector_operator import (
     SelectorOperator,
     SelectorOperatorConfig,
 )
+from datarax.operators.standardize_operator import (
+    StandardizeOperator,
+    StandardizeOperatorConfig,
+)
 
 
 __all__ = [
@@ -45,6 +49,8 @@ __all__ = [
     "MapOperatorConfig",
     "ElementOperator",
     "ElementOperatorConfig",
+    "StandardizeOperator",
+    "StandardizeOperatorConfig",
     # Composition
     "CompositeOperatorModule",
     "CompositeOperatorConfig",

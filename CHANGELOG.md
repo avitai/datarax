@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `StandardizeOperator` and `StandardizeOperatorConfig` (`datarax.operators`): deterministic
+  reversible affine standardization (`(x - mean) / std`) storing statistics in at least `float32`
+  (matching Flax normalization layers), with floating promotion for integer inputs
+  (`uint8`/`int32`), promoted intermediate precision for `bfloat16`/`float16`, `output_spec`
+  support, dotted-path (`field_key`/`target_key`) and `subtree` targeting, key-swapping `.inverse`
+  operator (`z * std + mean`), chunked float64 Chan-Welford `from_data` fitting with sample-count
+  constant-feature detection (`var <= n*eps*var + (n*|mean|*eps)^2`), and stored-dtype
+  finite/normal validation at construction and in `set_statistics`.
+
 - The `images` extra (`opencv-python-headless>=5.0.0.93`, also in `all`, `all-cpu` and
   `all-macos`). TFDS decodes images with OpenCV whenever `cv2` imports, so with the extra both
   TFDS sources decode with OpenCV, whose decode releases the GIL: a CIFAR-10 record in 27 us
