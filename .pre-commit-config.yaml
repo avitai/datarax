@@ -19,6 +19,13 @@ repos:
     hooks:
       - id: validate-pyproject
 
+  # Dependency updates are maintainer pull requests, never a bot's; the hook fails while a
+  # Dependabot configuration is tracked.
+  - repo: https://github.com/avitai/substrax
+    rev: 9c1b74f8fa3a288676adf6c2f73b54f00c581f0e
+    hooks:
+      - id: no-dependabot-config
+
   # Standard pre-commit hooks with scientific computing adaptations
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

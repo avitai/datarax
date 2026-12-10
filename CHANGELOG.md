@@ -9,10 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Raised the `benchmark` extra floor to `ray[data]>=2.57.0` and locked `ray 2.57.0+` to address
-  `CVE-2026-126195` (`GHSA-3pfc-79r8-p8r7`), and added `.github/dependabot.yml` with a 7-day
-  release cooldown, immediate grouped security updates, and lockfile-only non-major maintenance
-  preserving coordinated `substrax`/`calibrax`/`jax`/`flax` pins.
+- Raised the `benchmark` extra floor to `ray[data]>=2.57.0` and locked `ray 2.61.0` to address
+  `CVE-2026-126195` (`GHSA-3pfc-79r8-p8r7`).
 
 ### Changed
 
