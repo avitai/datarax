@@ -225,6 +225,7 @@ tests/data/
 # AI and Migration Residue (Ignored)
 CLAUDE.md
 docs/examples/nnx_migration_guide.md
+/memory-bank
 memory-bank/
 design_docs/
 sandbox/
