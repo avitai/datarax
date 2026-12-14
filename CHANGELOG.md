@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-14
+
 ### Security
 
 - Raised the `benchmark` extra floor to `ray[data]>=2.57.0` and locked `ray 2.61.0` to address
@@ -14,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated sibling dependency pin to `calibrax==0.1.31`.
 - Aligned `.github/workflows/publish.yml` and `RELEASING.md` with the stack release workflow
   (`check-release` version-to-tag verification via `avitai/substrax/.github/actions/check-release`,
   `target=github-release` with `version_tag` and `softprops/action-gh-release@v3`, updated
