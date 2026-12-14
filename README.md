@@ -25,16 +25,16 @@
 
 - **JAX-Native Design:** All core components built on JAX's functional paradigm with Flax NNX module system for state management
 - **High Performance:** JIT-compiled pipelines via XLA, profiled and roofline-analysed through calibrax
-- **DAG Pipelines:** Graph-based construction via `Pipeline.from_dag` with branching, parallel execution, caching, and differentiable rebatching nodes
+- **DAG Pipelines:** Graph-based construction via `Pipeline.from_dag` with branching, parallel execution, field routing (`SplitField`), and iteration-boundary caching (`CachingIterator`)
 - **Scalability:** Batches placed on a data mesh over several devices, in one process or one process per GPU: every process runs the same pipeline and reads its rows of each global batch
-- **Determinism:** Reproducible pipelines by default using a keyed Feistel bijection over 64-bit record indices (O(1) memory), with resumable mid-epoch iteration for exact checkpoint/restore
-- **Extensibility:** Custom data sources, operators, and augmentation strategies via composable NNX modules
+- **Determinism:** Reproducible pipelines by default using a keyed Feistel bijection over 64-bit record indices (O(1) memory), with resumable mid-epoch iteration for exact checkpoint/restore and leakage-safe chronological splitting (`temporal_split`)
+- **Extensibility:** Custom data sources (including TensorFlow-free CRC32C-checked TFRecord readers: `iter_tfrecord_records`, `record_index`, `payload`), operators (including deterministic reversible `StandardizeOperator`), and augmentation strategies via composable NNX modules
 - **Benchmarking Suite:** Comparative benchmarks against 14+ frameworks with calibrax-powered analysis and regression checks
-- **Ecosystem Integration:** Works with Flax, Optax, Orbax, HuggingFace Datasets, and TensorFlow Datasets
+- **Ecosystem Integration:** Works with Flax, Optax, Orbax, Grain, HuggingFace Datasets, and TensorFlow Datasets
 
 ## Why Datarax?
 
-JAX has mature libraries for models (Flax), optimizers (Optax), and checkpointing (Orbax), but lacks a dedicated data pipeline framework that operates at the same level of abstraction. Existing options are either framework-agnostic loaders that return NumPy arrays (losing JIT/autodiff benefits) or wrappers around tf.data/PyTorch that introduce cross-framework overhead. Datarax aims to fill this gap. The framework is under active development with ongoing performance optimization - the architecture is functional, but throughput and API surface are still being refined.
+JAX has mature libraries for models (Flax), optimizers (Optax), checkpointing (Orbax), and deterministic host-side input loading (Grain, which Datarax builds on as a runtime dependency). Datarax complements that stack with a Flax NNX-native pipeline layer where sources, operators, batchers, and samplers are NNX modules that hold learnable state and participate directly in JAX transforms (`jit`, `vmap`, `grad`) alongside Orbax checkpointing. The framework is under active development with ongoing performance optimization - the architecture is functional, while throughput and API surface continue to be refined.
 
 ### JAX-Native from the Ground Up
 
@@ -48,23 +48,23 @@ parameters: every operator family's gradient is checked against finite differenc
 count and passes no gradient to its input. This enables approaches that are not possible with
 standard data loaders:
 
-- [Gradient-based augmentation search](examples/advanced/differentiable/01_dada_learned_augmentation_guide.py) - replacing RL-based methods like AutoAugment with direct optimization
-- [Task-optimized preprocessing](examples/advanced/differentiable/02_learned_isp_guide.py) - backpropagating task loss through every processing stage
-- [Differentiable audio synthesis](examples/advanced/differentiable/03_ddsp_audio_synthesis_guide.py) - extending the same pattern to non-vision domains
+- [Gradient-based augmentation search](https://github.com/avitai/datarax/blob/main/examples/advanced/differentiable/01_dada_learned_augmentation_guide.py) - replacing RL-based methods like AutoAugment with direct optimization
+- [Task-optimized preprocessing](https://github.com/avitai/datarax/blob/main/examples/advanced/differentiable/02_learned_isp_guide.py) - backpropagating task loss through every processing stage
+- [Differentiable audio synthesis](https://github.com/avitai/datarax/blob/main/examples/advanced/differentiable/03_ddsp_audio_synthesis_guide.py) - extending the same pattern to non-vision domains
 
-See the [differentiable pipeline examples](docs/examples/advanced/differentiable/) for details.
+See the [differentiable pipeline examples](https://github.com/avitai/datarax/tree/main/docs/examples/advanced/differentiable) for details.
 
 ### DAG Execution Model
 
-Pipelines are directed acyclic graphs, not linear chains. `Pipeline(stages=[...])` covers the sequential case; `Pipeline.from_dag(...)` builds arbitrary graphs whose nodes are NNX modules, with composition strategies (sequential, parallel, branching, merging, ensemble) handling multi-path logic. Graph nodes cover field routing (`SplitField`) and differentiable within-batch regrouping (`RebatchNode`), while `CachingIterator` memoizes at the iteration boundary.
+Pipelines are directed acyclic graphs, not linear chains. `Pipeline(stages=[...])` covers the sequential case; `Pipeline.from_dag(...)` builds arbitrary graphs whose nodes are NNX modules, with composition strategies (sequential, parallel, branching, merging, ensemble) handling multi-path logic. Structural nodes cover field routing (`SplitField`), while `CachingIterator` memoizes at the iteration boundary.
 
 ### Deterministic Reproducibility
 
-Shuffling uses datarax's own keyed Feistel bijection (the construction of CCCL's `cuda::__feistel_bijection`), which maps any position of an epoch of up to 2^64 - 1 records to its record in O(1) memory without materializing the index array. Stochastic operators are keyed on global record positions, so each record augments identically regardless of batch size, shuffle order, or host count. `for batch in pipeline` reads each batch on host threads and places it on the device as the loop takes it, and the pipeline's `get_state()`/`set_state()` hold where iteration stands, so a checkpoint taken inside a training loop resumes the exact remaining stream, whatever the threads had read ahead.
+Shuffling uses a keyed cycle-walking Feistel bijection (the 24-round VariablePhilox unbalanced Feistel network of Mitchell et al., 2022, with Black and Rogaway, 2002 cycle-walking), which maps any position of an epoch of up to 2^63 records to its record in O(1) memory without materializing the index array. Stochastic operators are keyed on global record positions, so each record augments identically regardless of batch size, shuffle order, or host count. `for batch in pipeline` reads each batch on host threads and places it on the device as the loop takes it, and the pipeline's `get_state()`/`set_state()` hold where iteration stands, so a checkpoint taken inside a training loop resumes the exact remaining stream, whatever the threads had read ahead.
 
 ### Built-in Competitive Benchmarking
 
-The benchmarking suite profiles datarax against 14 peer frameworks (Grain, tf.data, PyTorch DataLoader, DALI, Ray Data, and others) across 37 standardized scenarios. Results are converted to calibrax runs for direction-aware metrics, regression checks, and W&B export. This benchmark-driven loop is how datarax tracks progress toward competitive throughput - current results and optimization status are tracked in the [benchmarking documentation](docs/benchmarks/index.md).
+The benchmarking suite profiles datarax against 14 peer frameworks (Grain, tf.data, PyTorch DataLoader, DALI, Ray Data, and others) across 37 standardized scenarios. Results are converted to calibrax runs for direction-aware metrics, regression checks, and W&B export. This benchmark-driven loop is how datarax tracks progress toward competitive throughput - current results and optimization status are tracked in the [benchmarking documentation](https://github.com/avitai/datarax/blob/main/docs/benchmarks/index.md).
 
 ## Installation
 
@@ -186,10 +186,10 @@ complex_pipeline = Pipeline.from_dag(
 src/datarax/
   core/         # Base modules: DataSourceModule, OperatorModule, Element, Batcher, Sampler
   pipeline/     # Pipeline (nnx.Module): linear stages and Pipeline.from_dag for branching
-  sources/      # MemorySource, TFDS (eager/streaming), HuggingFace (eager/streaming), ArrayRecord, MixDataSourcesNode, StreamingDiskSource
-  operators/    # ElementOperator, MapOperator, CompositeOperator, modality-specific (image, audio)
+  sources/      # MemorySource, TFDS (eager/streaming), HuggingFace (eager/streaming), ArrayRecord, TFRecord (CRC32C reader), MixDataSourcesNode, StreamingDiskSource
+  operators/    # ElementOperator, MapOperator, StandardizeOperator, CompositeOperator, modality-specific (image, audio)
     strategies/ # Sequential, Parallel, Branching, Ensemble, Merging composition strategies
-  samplers/     # Sequential, Shuffle (Feistel cipher), Range, EpochAware, SlidingWindow, BufferSampler
+  samplers/     # Sequential, Shuffle (Feistel cipher), Range, EpochAware, SlidingWindow, BufferSampler, temporal_split
   batching/     # DefaultBatcher with buffer state management
   checkpoint/   # IteratorCheckpoint over substrax's Orbax checkpoint store
   monitoring/   # MetricsCollector, callbacks, reporters (console/file)
@@ -208,8 +208,8 @@ Datarax includes a benchmarking suite for comparison against 14 data loading fra
 # Install benchmark dependencies (adds PyTorch, DALI, Ray, etc.)
 uv sync --extra benchmark
 
-# Optional: install calibrax with W&B support explicitly
-uv pip install "calibrax[wandb] @ git+https://github.com/avitai/calibrax.git"
+# Optional: include W&B benchmark export support (installs calibrax[wandb])
+uv sync --extra benchmark --extra wandb
 
 # Run benchmarks locally
 uv run python -m benchmarks.runners.full_runner --platform cpu --repetitions 5
@@ -218,7 +218,7 @@ uv run python -m benchmarks.runners.full_runner --platform cpu --repetitions 5
 sky launch benchmarks/sky/gpu-benchmark.yaml --env WANDB_API_KEY=$WANDB_API_KEY
 ```
 
-Benchmark results are exported to W&B with charts, gap analysis, stability reports, and raw result artifacts. See [Benchmarking Guide](docs/benchmarks/index.md) for methodology and cloud deployment.
+Benchmark results are exported to W&B with charts, gap analysis, stability reports, and raw result artifacts. See [Benchmarking Guide](https://github.com/avitai/datarax/blob/main/docs/benchmarks/index.md) for methodology and cloud deployment.
 
 ## Development Setup
 
@@ -260,21 +260,21 @@ docker run --rm --gpus all datarax:latest python -c "import datarax, jax; print(
 docker build -f benchmarks/docker/Dockerfile.gpu -t datarax-bench:gpu .
 ```
 
-See [Docker Guide](docs/contributing/docker.md) for full details.
+See [Docker Guide](https://github.com/avitai/datarax/blob/main/docs/contributing/docker.md) for full details.
 
 ## Documentation
 
-- [Installation Guide](docs/getting_started/installation.md)
-- [Quick Start](docs/getting_started/quick_start.md)
-- [Core Concepts](docs/getting_started/core_concepts.md)
-- [User Guide](docs/user_guide/)
-- [API Reference](docs/api_reference/index.md)
-- [Examples](docs/examples/overview.md)
-- [Benchmarking](docs/benchmarks/index.md)
-- [Contributing](docs/contributing/contributing_guide.md)
-- [Releasing](RELEASING.md)
-- [Docker](docs/contributing/docker.md)
+- [Installation Guide](https://github.com/avitai/datarax/blob/main/docs/getting_started/installation.md)
+- [Quick Start](https://github.com/avitai/datarax/blob/main/docs/getting_started/quick_start.md)
+- [Core Concepts](https://github.com/avitai/datarax/blob/main/docs/getting_started/core_concepts.md)
+- [User Guide](https://github.com/avitai/datarax/tree/main/docs/user_guide)
+- [API Reference](https://github.com/avitai/datarax/blob/main/docs/api_reference/index.md)
+- [Examples](https://github.com/avitai/datarax/blob/main/docs/examples/overview.md)
+- [Benchmarking](https://github.com/avitai/datarax/blob/main/docs/benchmarks/index.md)
+- [Contributing](https://github.com/avitai/datarax/blob/main/docs/contributing/contributing_guide.md)
+- [Releasing](https://github.com/avitai/datarax/blob/main/RELEASING.md)
+- [Docker](https://github.com/avitai/datarax/blob/main/docs/contributing/docker.md)
 
 ## License
 
-Datarax is licensed under the [MIT License](LICENSE).
+Datarax is licensed under the [MIT License](https://github.com/avitai/datarax/blob/main/LICENSE).
