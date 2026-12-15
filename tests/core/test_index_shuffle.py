@@ -543,7 +543,7 @@ class TestBatchCost:
         closed, _ = traced_step(_shuffled_pipeline(num_epochs))
         sizes = [
             (eqn.primitive.name, int(np.prod(var.aval.shape)))
-            for jaxpr in sub_jaxprs(closed.jaxpr)
+            for jaxpr in sub_jaxprs(closed)
             for eqn in jaxpr.eqns
             for var in eqn.outvars
             if isinstance(var.aval, ShapedArray)

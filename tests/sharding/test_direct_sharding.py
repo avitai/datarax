@@ -19,7 +19,7 @@ def test_basic_array_sharder():
     device = jax.devices()[0]
 
     # Create a single device sharding
-    single_device_sharding = jax.sharding.SingleDeviceSharding(device)
+    single_device_sharding = jax.sharding.make_single_device_sharding(device)
 
     # Shard the array directly with JAX
     sharded_array = jax.device_put(test_array, single_device_sharding)
@@ -47,7 +47,7 @@ def test_batch_sharding():
     device = jax.devices()[0]
 
     # Create a single device sharding
-    single_device_sharding = jax.sharding.SingleDeviceSharding(device)
+    single_device_sharding = jax.sharding.make_single_device_sharding(device)
 
     # Shard the batch directly with JAX
     sharded_batch = jax.tree.map(lambda x: jax.device_put(x, single_device_sharding), batch)
@@ -80,7 +80,7 @@ def test_nested_sharding():
     device = jax.devices()[0]
 
     # Create a single device sharding
-    single_device_sharding = jax.sharding.SingleDeviceSharding(device)
+    single_device_sharding = jax.sharding.make_single_device_sharding(device)
 
     # Shard the batch
     sharded_batch = jax.tree.map(lambda x: jax.device_put(x, single_device_sharding), nested_batch)
@@ -158,9 +158,9 @@ def test_shard_consistency():
         },
     }
 
-    # First test: Sharding with SingleDeviceSharding preserves data
+    # First test: Sharding onto a single device preserves data
     device = jax.devices()[0]
-    sharding = jax.sharding.SingleDeviceSharding(device)
+    sharding = jax.sharding.make_single_device_sharding(device)
 
     # Helper function to check if an object is a JAX array
     def is_array(x):
@@ -220,9 +220,9 @@ def test_shard_consistency():
     else:
         # With a single device, test with different shardings
         # This still verifies that the resharding logic works correctly
-        sharding1 = jax.sharding.SingleDeviceSharding(devices[0])
+        sharding1 = jax.sharding.make_single_device_sharding(devices[0])
         # Same device but different object
-        sharding2 = jax.sharding.SingleDeviceSharding(devices[0])
+        sharding2 = jax.sharding.make_single_device_sharding(devices[0])
 
         # First shard with sharding1
         sharded1 = jax.device_put(test_array_1, sharding1)
@@ -320,7 +320,7 @@ def test_gather_from_shards():
     else:
         # Single-device test - focus on API consistency rather than actual distribution
         device = devices[0]
-        device_sharding = jax.sharding.SingleDeviceSharding(device)
+        device_sharding = jax.sharding.make_single_device_sharding(device)
 
         # Shard the array to the single device
         sharded = jax.device_put(test_array, device_sharding)
@@ -372,7 +372,7 @@ def test_mesh_sharding():
         # Since we only have one device, we'll verify single-device sharding
         # capabilities and skip the multi-device mesh test
         device = real_devices[0]
-        single_device_sharding = jax.sharding.SingleDeviceSharding(device)
+        single_device_sharding = jax.sharding.make_single_device_sharding(device)
 
         # Test basic sharding
         for key in batch:

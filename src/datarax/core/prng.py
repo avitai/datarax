@@ -19,7 +19,7 @@ from collections.abc import Callable
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.sharding import SingleDeviceSharding
+from jax.sharding import make_single_device_sharding, Sharding
 from jax.typing import ArrayLike
 
 
@@ -87,7 +87,7 @@ def per_record_keys(
     )
 
 
-def host_device() -> SingleDeviceSharding:
+def host_device() -> Sharding:
     """This process's CPU device, where the host stage names records and folds keys.
 
     Under ``jax.distributed`` the CPU platform lists every process's devices, so the device is
@@ -101,7 +101,7 @@ def host_device() -> SingleDeviceSharding:
             the host stage computes on; the message names the setting that includes it.
     """
     try:
-        return SingleDeviceSharding(jax.local_devices(backend="cpu")[0])
+        return make_single_device_sharding(jax.local_devices(backend="cpu")[0])
     except RuntimeError as error:
         raise RuntimeError(
             "datarax names records and folds keys on the CPU device, which this process has "
