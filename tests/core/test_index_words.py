@@ -221,7 +221,7 @@ class TestDivmodWordTraced:
         jaxpr = jax.make_jaxpr(lambda value: divmod_word(value, (1 << 31) - 1))(x)
         assert host_callbacks(jaxpr) == []
         dtypes = {
-            str(getattr(var.aval, "dtype", None)) for eqn in jaxpr.jaxpr.eqns for var in eqn.outvars
+            str(getattr(var.aval, "dtype", None)) for eqn in jaxpr.eqns for var in eqn.outvars
         }
         assert dtypes <= {"uint32", "bool"}, dtypes
 

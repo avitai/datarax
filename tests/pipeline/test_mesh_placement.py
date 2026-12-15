@@ -304,7 +304,7 @@ class TestRefusals:
                 stages=[],
                 batch_size=8,
                 rngs=nnx.Rngs(0),
-                sharding=jax.sharding.SingleDeviceSharding(jax.devices()[0]),  # type: ignore[arg-type]
+                sharding=jax.sharding.make_single_device_sharding(jax.devices()[0]),  # type: ignore[arg-type]
             )
 
     @pytest.mark.parametrize("call", ["step", "scan", "session"])

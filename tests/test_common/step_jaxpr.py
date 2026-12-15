@@ -8,7 +8,7 @@ from typing import Any
 
 import jax
 from flax import nnx
-from jax.extend.core import ClosedJaxpr, Jaxpr
+from jax.extend.core import Jaxpr
 
 from datarax.core.element_batch import Batch
 from datarax.pipeline import Pipeline
@@ -37,7 +37,7 @@ def _one_batch(pipeline: Pipeline) -> tuple[_Step, tuple[nnx.State, nnx.State, l
     return step, (per_batch, staged, pipeline.device_columns())
 
 
-def traced_step(pipeline: Pipeline) -> tuple[ClosedJaxpr, tuple[dict, Writes]]:
+def traced_step(pipeline: Pipeline) -> tuple[Jaxpr, tuple[dict, Writes]]:
     """The jaxpr of one full batch, and the shapes of the batch and the state it writes."""
     step, arguments = _one_batch(pipeline)
     return jax.make_jaxpr(step)(*arguments), jax.eval_shape(step, *arguments)
@@ -89,9 +89,8 @@ def sub_jaxprs(jaxpr: Jaxpr) -> list[Jaxpr]:
     for eqn in jaxpr.eqns:
         for param in eqn.params.values():
             for value in param if isinstance(param, tuple | list) else (param,):
-                inner = getattr(value, "jaxpr", value)
-                if isinstance(inner, Jaxpr):
-                    found.extend(sub_jaxprs(inner))
+                if isinstance(value, Jaxpr):
+                    found.extend(sub_jaxprs(value))
     return found
 
 
@@ -99,11 +98,11 @@ HOST_CALLBACKS = ("pure_callback", "io_callback", "debug_callback", "callback")
 """Primitives that run Python on the host from inside a compiled program."""
 
 
-def host_callbacks(closed: ClosedJaxpr) -> list[str]:
+def host_callbacks(program: Jaxpr) -> list[str]:
     """The host callbacks anywhere in a traced program, nested loops and branches included."""
     return [
         eqn.primitive.name
-        for jaxpr in sub_jaxprs(closed.jaxpr)
+        for jaxpr in sub_jaxprs(program)
         for eqn in jaxpr.eqns
         if eqn.primitive.name in HOST_CALLBACKS
     ]

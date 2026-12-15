@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `datarax.core.prng.host_device` builds its placement with
+  `jax.sharding.make_single_device_sharding` and is annotated `jax.sharding.Sharding`. JAX 0.12.1
+  deprecates the `SingleDeviceSharding` class, and importing datarax raised that warning. The test
+  suite now turns a deprecation warning raised from this repository's own code into an error.
+
 ## [0.1.21] - 2026-12-14
 
 ### Changed

@@ -412,7 +412,10 @@ filterwarnings = [
   "ignore:unclosed <socket.socket.*:ResourceWarning",
   "ignore:unclosed event loop.*:ResourceWarning",
   # Ignore all ResourceWarnings during testing (they don't affect functionality)
-  "ignore::ResourceWarning"
+  "ignore::ResourceWarning",
+  # A deprecated name used by this repository's own code fails the test that reaches it. Last,
+  # because the last matching filter wins.
+  "error::DeprecationWarning:(datarax|tests|benchmarks|conftest)(\\..*)?$"
 ]
 log_cli = true
 log_cli_level = "INFO"
