@@ -97,18 +97,19 @@ IMAGE_ONLY: dict[str, jax.Array] = {"image": IMAGE}
 # log10 turns one input ULP into 0.44 dB (measured 3.7e6x amplification, against 32x here) and
 # float32 differs from a float64 reference by 8 dB. Such a value cannot be recorded and compared
 # on another machine, because it is not a meaningful number on this one either.
-_AUDIO_TIME = jnp.arange(4096, dtype=jnp.float32) / 16000.0
-_AUDIO_TONES = jnp.stack(
+# The tones are computed in float64 and rounded to float32 once. Their phase reaches 2811 radians,
+# where one float32 ULP is 2.4e-4: in float32, a last-digit difference in how a backend divides by
+# the sample rate becomes a different recording.
+_AUDIO_TIME = np.arange(4096, dtype=np.float64) / 16000.0
+_AUDIO_TONES = np.stack(
     [
-        0.5 * jnp.sin(2 * jnp.pi * 220.0 * (index + 1) * _AUDIO_TIME)
-        + 0.3 * jnp.sin(2 * jnp.pi * 437.0 * (index + 1) * _AUDIO_TIME)
+        0.5 * np.sin(2 * np.pi * 220.0 * (index + 1) * _AUDIO_TIME)
+        + 0.3 * np.sin(2 * np.pi * 437.0 * (index + 1) * _AUDIO_TIME)
         for index in range(BATCH)
     ]
 )
-_AUDIO_NOISE = jnp.asarray(
-    np.random.default_rng(0).standard_normal((BATCH, 4096)).astype(np.float32) * 0.1
-)
-AUDIO: dict[str, jax.Array] = {"audio": _AUDIO_TONES + _AUDIO_NOISE}
+_AUDIO_NOISE = np.random.default_rng(0).standard_normal((BATCH, 4096)) * 0.1
+AUDIO: dict[str, jax.Array] = {"audio": jnp.asarray(_AUDIO_TONES + _AUDIO_NOISE, jnp.float32)}
 
 PIPELINE_RECORDS = 16
 PIPELINE_BATCH = 4
