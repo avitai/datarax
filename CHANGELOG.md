@@ -7,12 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `datarax.operators.modality.image.functional.affine_transform(image, matrix, fill_value)`
+  resamples an image under a (2, 3) affine map from output to input coordinates, measured from
+  the centre of the pixel grid, through `jax.scipy.ndimage.map_coordinates` (bilinear, constant
+  fill per neighbour). Interior pixels carry no part of the fill.
+
 ### Fixed
 
 - `datarax.core.prng.host_device` builds its placement with
   `jax.sharding.make_single_device_sharding` and is annotated `jax.sharding.Sharding`. JAX 0.12.1
   deprecates the `SingleDeviceSharding` class, and importing datarax raised that warning. The test
   suite now turns a deprecation warning raised from this repository's own code into an error.
+- `rotate` (and `RotationOperator`) turns about the centre of the pixel grid, `(h - 1) / 2` and
+  `(w - 1) / 2`, and gives each bilinear neighbour outside the image the value `fill_value`. It
+  now matches `scipy.ndimage.rotate(..., order=1, mode="grid-constant", reshape=False)`, a quarter
+  turn equals `rot90`, and the output is continuous in the angle. It used to turn about `h / 2`,
+  half a pixel off, and to switch a pixel to the fill as soon as any neighbour left the image, so
+  outputs differed from the reference by up to the full pixel range. `rotate` is now a rotation
+  matrix passed to `affine_transform`, and the per-record output fixture is regenerated for the
+  two rotation cases.
 
 ## [0.1.21] - 2026-12-14
 
