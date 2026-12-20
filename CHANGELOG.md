@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-19
+
+### Changed
+
+- Updated sibling dependency pins to `substrax==0.1.46` and `calibrax==0.1.34`, and moved the
+  locked `jax`/`jaxlib` pair from `0.11.1` to `0.11.2` (the base install admits `jax>=0.11.1`
+  including `0.12.1`; the optional `mosaicml-streaming` comparison extra holds the universal
+  lockfile below `numpy 2.2`).
+
 ### Fixed
 
 - `datarax.core.prng.host_device` builds its placement with
