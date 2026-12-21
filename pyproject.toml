@@ -568,7 +568,16 @@ timeout_seconds = 2700
 constraint-dependencies = [
   "cryptography>=50" # PYSEC-2026-3552, PKCS#7 EnvelopedData decryption oracle
 ]
+# 7-day cooldown on external PyPI dependencies so new upstream releases settle before
+# lockfile promotions; internal Avitai packages remain at zero cooldown below.
+exclude-newer = "7 days"
 python-preference = "only-managed"
+required-version = ">=0.13.4"
+
+[tool.uv.exclude-newer-package]
+calibrax = false
+datarax = false
+substrax = false
 
 # Configure for GPU package installation
 [tool.uv.pip]
