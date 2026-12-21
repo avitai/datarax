@@ -19,27 +19,15 @@ permissions:
 jobs:
   main_moved:
     name: Main moved since the last green night
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     outputs:
       unchanged: ${{ steps.compare.outputs.unchanged }}
     steps:
-      # Only a scheduled run compares; a manual run always runs. A lookup that fails answers
-      # "unknown", which runs the jobs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: compare
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow macos.yml --branch main \
-            --event schedule --status success --limit 1 --json headSha --jq '.[0].headSha' \
-            2>/dev/null || echo unknown)
-          unchanged=false
-          if [ "$last" = "$GITHUB_SHA" ]; then
-            unchanged=true
-          fi
-          echo "last green night $last, this run $GITHUB_SHA, unchanged: $unchanged"
-          echo "unchanged=$unchanged" >> "$GITHUB_OUTPUT"
+        uses: avitai/substrax/.github/actions/main-moved@c085aa3ba397546bee6bcec9bd14f001a8b59360
+        with:
+          workflow: macos.yml
 
   unit_tests:
     name: Unit Tests (macos-15, Python ${{ matrix.python-version }})

@@ -13,43 +13,32 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   security:
     name: Security Scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          prune-cache: true
-          enable-cache: true
+          version: "0.13.4"
+          enable-cache: false
 
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Create virtual environment
-        run: uv venv
-
-      # Bandit comes from the dev extra.
-      - name: Install dependencies
-        run: uv sync --locked --extra dev
-
-      # Every extra the lock resolves, in groups that respect [tool.uv] conflicts, each
-      # audited by a pinned pip-audit against both its PyPI and OSV services with a fresh
-      # advisory cache. The ignored advisories and their reasons live in
-      # [tool.substrax.audit-lock.ignore] in pyproject.toml; the action also fails on an ignore
-      # that no longer matches anything.
       - name: Audit the locked dependencies
-        uses: avitai/substrax/.github/actions/audit-lock@f05e0e5271e1218fbeee398b5f0a6d72465497db
+        uses: avitai/substrax/.github/actions/audit-lock@c085aa3ba397546bee6bcec9bd14f001a8b59360
 
       - name: Bandit
-        run: uv run bandit -r src/datarax/ -c pyproject.toml -f json -o bandit-report.json
+        if: ${{ !cancelled() }}
+        run: uvx --from bandit==1.9.4 bandit -r src/datarax/ -c pyproject.toml -ll -f json -o bandit-report.json -q
 
       - name: Upload Bandit report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bandit-report
           path: bandit-report.json

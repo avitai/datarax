@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `.github/workflows/{security,macos}.yml`: run venv-free `audit-lock@c085aa3ba397` and `bandit -ll` (`if: !cancelled()`) via `uvx` on `ubuntu-slim`, and replace the inline `macos.yml` `main_moved` check with `avitai/substrax/.github/actions/main-moved@c085aa3ba397` on `ubuntu-slim`.
 - `.github/workflows/build-verification.yml`, `.github/workflows/upstream-compat.yml`,
   `deploy/modal_app.py`, `pyproject.toml`: constrain PR wheel verification to exported `uv.lock`
   constraints (`-c`), add weekly unpinned fresh-PyPI wheel verification and
