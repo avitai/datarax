@@ -84,11 +84,15 @@ jobs:
 
       - name: Test installation in clean environment
         run: |
+          # Constrain wheel resolution to uv.lock (-c, not -r) so missing declared runtime
+          # dependencies still fail while PR verification stays immune to unpinned upstream
+          # releases. Unpinned PyPI compatibility runs weekly in upstream-compat.yml.
+          uv export --frozen --no-dev --no-emit-project --no-hashes --no-header -o "$RUNNER_TEMP/constraints.txt"
           # Create a temporary virtual environment
           uv venv test_venv
           # Activate the virtual environment and install the wheel
           . test_venv/bin/activate
-          uv pip install dist/*.whl
+          uv pip install -c "$RUNNER_TEMP/constraints.txt" dist/*.whl
 
           # Verify the package can be imported, on the matrix's Python
           python scripts/require_python.py ${{ matrix.python-version }}

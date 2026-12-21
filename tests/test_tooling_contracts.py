@@ -1248,3 +1248,54 @@ def test_every_measuring_pytest_command_explains_its_skips() -> None:
 
     assert len(lines) >= 8
     assert [name for name, line in lines if not _reports_skip_reasons(line)] == []
+
+
+def test_pyproject_configures_uv_version_floor_and_external_cooldown() -> None:
+    """``pyproject.toml`` pins ``uv>=0.13.4`` and a 7-day cooldown with Avitai siblings exempt."""
+    uv_cfg = _pyproject()["tool"]["uv"]
+    assert uv_cfg["required-version"] == ">=0.13.4"
+    assert uv_cfg["exclude-newer"] == "7 days"
+    exempt = uv_cfg["exclude-newer-package"]
+    for package in ("calibrax", "datarax", "substrax"):
+        assert exempt[package] is False
+
+
+def test_build_verification_locks_wheel_install_to_uv_lock_constraints() -> None:
+    """PR build verification constrains wheel installs via ``uv export --frozen`` + ``-c``."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/build-verification.yml").read_text())
+    steps = workflow["jobs"]["build"]["steps"]
+    install_runs = [step["run"] for step in steps if "dist/*.whl" in step.get("run", "")]
+    assert len(install_runs) >= 1
+    for run_script in install_runs:
+        lines = [
+            line.strip()
+            for line in run_script.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        export_lines = [line for line in lines if line.startswith("uv export ")]
+        pip_lines = [line for line in lines if "uv pip install" in line and "dist/*.whl" in line]
+        assert len(export_lines) >= 1
+        assert len(pip_lines) >= 1
+        for line in export_lines:
+            assert "--frozen" in line
+            assert "--no-dev" in line
+            assert "--no-emit-project" in line
+        for line in pip_lines:
+            assert ' -c "$RUNNER_TEMP/constraints.txt"' in line
+            assert " -r " not in line
+            assert "--requirement" not in line
+
+
+def test_upstream_compat_workflow_bypasses_cooldown_and_tests_fresh_wheel() -> None:
+    """Weekly upstream compatibility canary tests fresh PyPI wheels and bypasses cooldown."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/upstream-compat.yml").read_text())
+    triggers = set(_workflow_triggers(workflow))
+    assert {"schedule", "workflow_dispatch"} <= triggers
+    assert "pull_request" not in triggers
+    assert "push" not in triggers
+
+    jobs = workflow["jobs"]
+    assert {"fresh-pypi-install", "latest-grain-orbax"} <= set(jobs)
+    for job_name in ("fresh-pypi-install", "latest-grain-orbax"):
+        runs = "\n".join(step.get("run", "") for step in jobs[job_name]["steps"])
+        assert "--exclude-newer false" in runs

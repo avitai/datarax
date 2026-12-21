@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `.github/workflows/build-verification.yml`, `.github/workflows/upstream-compat.yml`,
+  `deploy/modal_app.py`, `pyproject.toml`: constrain PR wheel verification to exported `uv.lock`
+  constraints (`-c`), add weekly unpinned fresh-PyPI wheel verification and
+  `--exclude-newer false` in `upstream-compat.yml`, bump Modal image `uv` to `0.13.4`, and
+  configure a 7-day external `[tool.uv] exclude-newer` cooldown (exempting `substrax`,
+  `calibrax`, and `datarax`) with `required-version = ">=0.13.4"`.
+
 ## [0.1.23] - 2026-12-20
 
 ### Added

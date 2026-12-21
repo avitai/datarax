@@ -13,6 +13,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  fresh-pypi-install:
+    name: Fresh PyPI wheel install (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.13']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          prune-cache: true
+          enable-cache: true
+          cache-suffix: "upstream-fresh-${{ matrix.python-version }}"
+
+      - name: Check the interpreter is the matrix's Python
+        run: |
+          uv venv
+          uv run python scripts/require_python.py ${{ matrix.python-version }}
+
+      - name: Build wheel
+        run: uv build --wheel
+
+      - name: Install wheel unpinned from PyPI and verify import
+        run: |
+          uv venv "$RUNNER_TEMP/fresh"
+          # Explicitly bypass [tool.uv] exclude-newer so this canary measures what an
+          # external user installing from PyPI today receives.
+          VIRTUAL_ENV="$RUNNER_TEMP/fresh" uv pip install --refresh --exclude-newer false dist/*.whl
+          "$RUNNER_TEMP/fresh/bin/python" scripts/require_python.py ${{ matrix.python-version }}
+          "$RUNNER_TEMP/fresh/bin/python" -c "import datarax; print(f'Successfully imported datarax version {datarax.__version__}')"
+
   latest-grain-orbax:
     name: Latest grain and orbax-checkpoint (shard ${{ matrix.group }})
     runs-on: ubuntu-latest
@@ -55,7 +97,7 @@ jobs:
       # because `uv run` would re-sync to the lock and undo the upgrade.
       - name: Upgrade grain and orbax-checkpoint to their newest releases
         run: |
-          uv pip install -e ".[dev,test,data,wandb]" --upgrade-package grain --upgrade-package orbax-checkpoint
+          uv pip install --exclude-newer false -e ".[dev,test,data,wandb]" --upgrade-package grain --upgrade-package orbax-checkpoint
           uv pip check
           .venv/bin/python -c "import flax, grain, jax, orbax.checkpoint as ocp, google.protobuf as pb; print('grain', grain.__version__, 'orbax-checkpoint', ocp.__version__, 'jax', jax.__version__, 'flax', flax.__version__, 'protobuf', pb.__version__)"
 
