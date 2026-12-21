@@ -13,6 +13,7 @@ import pathlib
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from flax import nnx
 
@@ -332,7 +333,8 @@ class TestCrepeReference:
             pytest.skip(
                 "Reference fixtures not generated yet (run scripts/generate_crepe_fixtures.py)"
             )
-        return dict(jnp.load(str(ref_path)))
+        with np.load(str(ref_path)) as npz:
+            return dict(npz)
 
     @pytest.fixture
     def loaded_model(self):
