@@ -2,7 +2,10 @@
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
+from scipy import ndimage
+from substrax.testing.accuracy import assert_forward_error, unit_roundoff
 
 from datarax.operators.modality.image import functional
 
@@ -69,20 +72,313 @@ class TestFunctionalOps:
         assert result.shape == image.shape
         assert jnp.array_equal(result, image)
 
-    def test_rotate(self):
-        """Test bilinear rotation."""
-        image = jnp.zeros((10, 10, 1))
-        # Draw a line
-        image = image.at[5, :].set(1.0)
 
-        # Simpler check: result should have same shape and reasonable values
-        result = functional.rotate(image, jnp.pi / 2.0)
+def _rotation_condition(image: jax.Array, result: jax.Array) -> float:
+    """Condition of a rotated image in units of the result's rounding.
+
+    The source coordinates have magnitude up to ``max(h, w)`` and are computed in the geometry
+    dtype, so each carries an error of about ``max(h, w)`` geometry roundoffs. Bilinear
+    interpolation of values in [0, 1] passes a coordinate error to the output at most once per
+    axis. The result's own rounding adds one unit of its dtype.
+    """
+    geometry = jnp.promote_types(image.dtype, jnp.float32)
+    ratio = unit_roundoff(geometry) / unit_roundoff(result.dtype)
+    return 1.0 + 2.0 * max(image.shape[:2]) * ratio
+
+
+def _scipy_rotation(image: np.ndarray, degrees: float, fill: float) -> np.ndarray:
+    """``scipy.ndimage.rotate`` per channel: bilinear, fill blended at the edge (grid-constant)."""
+    return np.stack(
+        [
+            ndimage.rotate(
+                image[..., k], degrees, reshape=False, order=1, mode="grid-constant", cval=fill
+            )
+            for k in range(image.shape[-1])
+        ],
+        axis=-1,
+    )
+
+
+def _rotation_angle_derivative(image: np.ndarray, angle: float, fill: float) -> np.ndarray:
+    """d rotate / d angle in float64, by the chain rule through the bilinear cell of each pixel.
+
+    The cell is the one ``floor`` picks, as in ``rotate``, so the derivative is that of the
+    piece the function is evaluated on. Neighbours outside the image hold ``fill``.
+    """
+    h, w, _ = image.shape
+    center_y, center_x = (h - 1) / 2.0, (w - 1) / 2.0
+    ys, xs = np.meshgrid(np.arange(h) - center_y, np.arange(w) - center_x, indexing="ij")
+    cos_angle, sin_angle = np.cos(angle), np.sin(angle)
+    source_y = cos_angle * ys + sin_angle * xs + center_y
+    source_x = -sin_angle * ys + cos_angle * xs + center_x
+    d_source_y = -sin_angle * ys + cos_angle * xs
+    d_source_x = -cos_angle * ys - sin_angle * xs
+
+    y0, x0 = np.floor(source_y).astype(int), np.floor(source_x).astype(int)
+    weight_y1, weight_x1 = (source_y - y0)[..., None], (source_x - x0)[..., None]
+
+    def pixel(row: np.ndarray, column: np.ndarray) -> np.ndarray:
+        inside = ((row >= 0) & (row < h) & (column >= 0) & (column < w))[..., None]
+        return np.where(inside, image[np.clip(row, 0, h - 1), np.clip(column, 0, w - 1)], fill)
+
+    p00, p01 = pixel(y0, x0), pixel(y0, x0 + 1)
+    p10, p11 = pixel(y0 + 1, x0), pixel(y0 + 1, x0 + 1)
+    d_by_y = (1.0 - weight_x1) * (p10 - p00) + weight_x1 * (p11 - p01)
+    d_by_x = (1.0 - weight_y1) * (p01 - p00) + weight_y1 * (p11 - p10)
+    return d_by_y * d_source_y[..., None] + d_by_x * d_source_x[..., None]
+
+
+def _scipy_affine(image: np.ndarray, matrix: np.ndarray, fill: float) -> np.ndarray:
+    """``scipy.ndimage.affine_transform`` per channel for a matrix on centred coordinates.
+
+    ``affine_transform`` measures coordinates from the grid centre ``c``; scipy measures them from
+    pixel 0. The source ``L (o - c) + t + c`` is scipy's ``L o + (t + c - L c)``.
+    """
+    linear, translation = matrix[:, :2], matrix[:, 2]
+    centre = (np.asarray(image.shape[:2], np.float64) - 1.0) / 2.0
+    homogeneous = np.eye(3)
+    homogeneous[:2, :2] = linear
+    homogeneous[:2, 2] = translation + centre - linear @ centre
+    return np.stack(
+        [
+            ndimage.affine_transform(
+                image[..., k], homogeneous, order=1, mode="grid-constant", cval=fill
+            )
+            for k in range(image.shape[-1])
+        ],
+        axis=-1,
+    )
+
+
+def _affine_condition(image: jax.Array, result: jax.Array, matrix: np.ndarray) -> float:
+    """Condition of an affine resampling in units of the result's rounding.
+
+    Each source coordinate is ``sum_j L_ij (o_j - c_j) + t_i + c_i``, with ``|o_j - c_j|`` at most
+    half the extent, so it carries an error of about that sum of magnitudes in geometry roundoffs.
+    Bilinear interpolation of values in [0, 1] passes a coordinate error to the output at most
+    once per axis; the result's own rounding adds one unit of its dtype.
+    """
+    geometry = jnp.promote_types(image.dtype, jnp.float32)
+    ratio = unit_roundoff(geometry) / unit_roundoff(result.dtype)
+    half_extent = (np.asarray(image.shape[:2], np.float64) - 1.0) / 2.0
+    magnitude = np.abs(matrix[:, :2]) @ half_extent + np.abs(matrix[:, 2]) + half_extent
+    return 1.0 + 2.0 * float(np.sum(magnitude)) * ratio
+
+
+class TestAffineTransform:
+    """``affine_transform`` against scipy's bilinear affine resampling with a constant fill."""
+
+    @pytest.mark.parametrize("fill", [0.0, 0.3])
+    def test_matches_scipy_grid_constant_affine_transform(self, fill: float) -> None:
+        """A rotation, shear, scale and translation together sample where scipy samples."""
+        matrix = np.asarray([[0.9, 0.35, 2.5], [-0.2, 1.1, -4.25]])
+        with jax.enable_x64(True):
+            image = np.random.default_rng(10).uniform(size=(29, 37, 3))
+            result = functional.affine_transform(jnp.asarray(image), matrix, fill_value=fill)
+
+            assert_forward_error(
+                np.asarray(result),
+                _scipy_affine(image, matrix, fill),
+                condition=_affine_condition(jnp.asarray(image), result, matrix),
+                what=f"affine transform with fill {fill}",
+            )
+
+    def test_the_identity_returns_the_image(self) -> None:
+        """Integer source coordinates take each pixel with weight one and nothing else."""
+        image = jnp.asarray(np.random.default_rng(11).uniform(size=(9, 7, 2)), jnp.float32)
+        identity = jnp.asarray([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+
+        result = functional.affine_transform(image, identity, fill_value=5.0)
+
+        assert jnp.array_equal(result, image)
+
+    def test_an_integer_translation_shifts_and_fills(self) -> None:
+        """Output pixel ``(y, x)`` takes input ``(y + 2, x - 3)``, or the fill outside it."""
+        image = np.random.default_rng(12).uniform(size=(8, 10, 1)).astype(np.float32)
+        shift = jnp.asarray([[1.0, 0.0, 2.0], [0.0, 1.0, -3.0]])
+
+        result = functional.affine_transform(jnp.asarray(image), shift, fill_value=0.25)
+
+        expected = np.full_like(image, 0.25)
+        expected[:-2, 3:] = image[2:, :-3]
+        assert np.array_equal(np.asarray(result), expected)
+
+    def test_a_batch_of_matrices_under_jit_and_vmap_equals_one_call_per_image(self) -> None:
+        """Each image takes its own matrix; batching changes no compiled result."""
+        rng = np.random.default_rng(13)
+        images = jnp.asarray(rng.uniform(size=(3, 12, 14, 2)), jnp.float32)
+        matrices = jnp.asarray(np.eye(2, 3) + rng.uniform(-0.3, 0.3, size=(3, 2, 3)), jnp.float32)
+
+        batched = jax.jit(jax.vmap(functional.affine_transform))(images, matrices)
+
+        single = jax.jit(functional.affine_transform)
+        for image, matrix, row in zip(images, matrices, batched, strict=True):
+            assert jnp.array_equal(row, single(image, matrix))
+
+    def test_a_grayscale_image_is_one_channel(self) -> None:
+        """An (H, W) image resamples as its single channel and keeps its shape."""
+        image = jnp.asarray(np.random.default_rng(14).uniform(size=(10, 11)), jnp.float32)
+        matrix = jnp.asarray([[0.8, 0.3, 1.5], [-0.3, 0.8, -0.5]])
+
+        result = functional.affine_transform(image, matrix, fill_value=0.2)
+
         assert result.shape == image.shape
-        assert jnp.all(result >= 0.0) and jnp.all(result <= 1.0)
+        channel = functional.affine_transform(image[..., None], matrix, fill_value=0.2)
+        assert jnp.array_equal(result, channel[..., 0])
 
-        # Let's test a simpler case: fill value
-        result = functional.rotate(image, 0.0, fill_value=0.5)
-        assert jnp.allclose(result, image)  # No rotation
+    @pytest.mark.parametrize("shape", [(3, 3), (2, 2), (6,)])
+    def test_refuses_a_matrix_that_is_not_two_by_three(self, shape: tuple[int, ...]) -> None:
+        """The matrix holds the two rows of the affine map on (row, column, 1)."""
+        with pytest.raises(ValueError, match=r"\(2, 3\)"):
+            functional.affine_transform(jnp.zeros((4, 4, 1)), jnp.zeros(shape))
+
+
+class TestRotate:
+    """``rotate`` against scipy's bilinear rotation with a constant fill."""
+
+    def test_pixels_inside_the_image_never_see_the_fill(self) -> None:
+        """A pixel whose four neighbours are all inside the image does not depend on the fill.
+
+        Computing the fill's weight as one minus the inside weights leaves a unit of roundoff on
+        interior pixels, so a large fill would leak into them.
+        """
+        image = jnp.asarray(np.random.default_rng(8).uniform(size=(32, 32, 3)), jnp.float32)
+        angle = np.deg2rad(23.0)
+        h, w, _ = image.shape
+        ys, xs = np.meshgrid(np.arange(h) - (h - 1) / 2, np.arange(w) - (w - 1) / 2, indexing="ij")
+        source_y = np.cos(angle) * ys + np.sin(angle) * xs + (h - 1) / 2
+        source_x = -np.sin(angle) * ys + np.cos(angle) * xs + (w - 1) / 2
+        # One pixel of margin, so float32 rounding cannot move a neighbour across the border
+        interior = (source_y >= 1) & (source_y <= h - 2) & (source_x >= 1) & (source_x <= w - 2)
+
+        without_fill = functional.rotate(image, angle, fill_value=0.0)
+        with_fill = functional.rotate(image, angle, fill_value=1.0e6)
+
+        assert interior.sum() > h * w // 2
+        assert np.array_equal(np.asarray(without_fill)[interior], np.asarray(with_fill)[interior])
+
+    @pytest.mark.parametrize("fill", [0.0, 0.3])
+    def test_the_angle_derivative_in_both_modes(self, fill: float) -> None:
+        """Forward and reverse mode give the chain-rule derivative of the bilinear rotation."""
+        with jax.enable_x64(True):
+            image = np.random.default_rng(5).uniform(size=(21, 26, 2))
+            angle = 0.7
+            reference = _rotation_angle_derivative(image, angle, fill)
+            condition = _rotation_condition(jnp.asarray(image), jnp.zeros((), jnp.float64))
+
+            def rotated(theta: jax.Array) -> jax.Array:
+                return functional.rotate(jnp.asarray(image), theta, fill_value=fill)
+
+            _, tangent = jax.jvp(rotated, (jnp.float64(angle),), (jnp.float64(1.0),))
+            assert_forward_error(
+                np.asarray(tangent), reference, condition=condition, what="forward-mode derivative"
+            )
+
+            cotangent = np.random.default_rng(6).uniform(-1.0, 1.0, size=image.shape)
+            gradient = jax.grad(lambda theta: jnp.sum(rotated(theta) * cotangent))(
+                jnp.float64(angle)
+            )
+            # Summing against the cotangent can cancel: the sum's own condition multiplies in.
+            products = cotangent * reference
+            summed = condition * np.sum(np.abs(products)) / abs(np.sum(products))
+            assert_forward_error(
+                np.asarray(gradient),
+                np.sum(products),
+                condition=summed,
+                what="reverse-mode derivative",
+            )
+
+    def test_a_scan_over_angles_equals_one_compiled_call_per_angle(self) -> None:
+        """Inside ``lax.scan`` the carried image turns by each angle in turn."""
+        image = jnp.asarray(np.random.default_rng(7).uniform(size=(16, 12, 3)), jnp.float32)
+        angles = jnp.asarray([0.3, -1.1, 2.0], jnp.float32)
+
+        def step(carry: jax.Array, angle: jax.Array) -> tuple[jax.Array, jax.Array]:
+            turned = functional.rotate(carry, angle)
+            return turned, turned
+
+        _, scanned = jax.jit(lambda x: jax.lax.scan(step, x, angles))(image)
+
+        single = jax.jit(functional.rotate)
+        expected = image
+        for angle, row in zip(angles, scanned, strict=True):
+            expected = single(expected, angle)
+            assert jnp.array_equal(row, expected)
+
+    @pytest.mark.parametrize("fill", [0.0, 0.3])
+    @pytest.mark.parametrize("degrees", [0.0, 17.0, 90.0, 180.0, 233.0, -61.0])
+    def test_matches_scipy_grid_constant_rotation(self, degrees: float, fill: float) -> None:
+        """Positive angles turn counter-clockwise about the centre of the pixel grid."""
+        with jax.enable_x64(True):
+            image = np.random.default_rng(0).uniform(size=(33, 40, 3))
+            result = functional.rotate(jnp.asarray(image), np.deg2rad(degrees), fill_value=fill)
+
+            assert_forward_error(
+                np.asarray(result),
+                _scipy_rotation(image, degrees, fill),
+                condition=_rotation_condition(jnp.asarray(image), result),
+                what=f"rotation by {degrees} degrees with fill {fill}",
+            )
+
+    def test_a_quarter_turn_is_rot90(self) -> None:
+        """A turn by pi / 2 moves each pixel as ``rot90`` does, the border included."""
+        with jax.enable_x64(True):
+            image = jnp.asarray(np.random.default_rng(1).uniform(size=(31, 31, 2)))
+            result = functional.rotate(image, jnp.pi / 2)
+
+            assert_forward_error(
+                np.asarray(result),
+                np.rot90(np.asarray(image), 1, axes=(0, 1)),
+                condition=_rotation_condition(image, result),
+                what="quarter turn",
+            )
+
+    def test_the_output_is_continuous_in_the_angle(self) -> None:
+        """Pixels whose source crosses the border fade into the fill instead of jumping to it.
+
+        A source coordinate moves by at most ``max(h, w)`` times the change of angle, and the
+        bilinear value by at most that once per axis.
+        """
+        with jax.enable_x64(True):
+            image = jnp.asarray(np.random.default_rng(2).uniform(size=(31, 31, 1)))
+            step = 1e-9
+            before = functional.rotate(image, jnp.pi / 2 - step)
+            after = functional.rotate(image, jnp.pi / 2 + step)
+
+            bound = 2.0 * max(image.shape[:2]) * (2.0 * step + unit_roundoff(jnp.float64))
+            assert float(jnp.max(jnp.abs(after - before))) <= bound
+
+    @pytest.mark.parametrize("dtype", [jnp.float32, jnp.bfloat16])
+    def test_lower_precision_follows_the_float64_rotation(self, dtype: jnp.dtype) -> None:
+        """Coordinates are computed in at least float32; the image keeps its dtype."""
+        image = np.random.default_rng(3).uniform(size=(33, 40, 3))
+        low = jnp.asarray(image, dtype)
+        result = functional.rotate(low, np.deg2rad(17.0))
+        with jax.enable_x64(True):
+            reference = functional.rotate(jnp.asarray(low, jnp.float64), np.deg2rad(17.0))
+
+        assert result.dtype == dtype
+        assert_forward_error(
+            np.asarray(result),
+            np.asarray(reference),
+            condition=_rotation_condition(low, result),
+            what=f"rotation in {jnp.dtype(dtype).name}",
+        )
+
+    def test_a_batch_under_jit_and_vmap_equals_one_call_per_image(self) -> None:
+        """Each image of a batch gets its own angle; batching changes no compiled result.
+
+        Both sides are compiled: XLA fuses operations that eager execution rounds one by one,
+        so a compiled and an eager call differ in the last places whatever the batch.
+        """
+        images = jnp.asarray(np.random.default_rng(4).uniform(size=(4, 16, 12, 3)), jnp.float32)
+        angles = jnp.asarray([0.3, -1.1, 2.0, 3.0], jnp.float32)
+
+        batched = jax.jit(jax.vmap(functional.rotate))(images, angles)
+
+        single = jax.jit(functional.rotate)
+        for image, angle, row in zip(images, angles, batched, strict=True):
+            assert jnp.array_equal(row, single(image, angle))
 
 
 class TestJITCompatibility:

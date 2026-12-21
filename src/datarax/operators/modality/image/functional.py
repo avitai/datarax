@@ -9,6 +9,7 @@ import logging
 
 import jax
 import jax.numpy as jnp
+from jax.typing import ArrayLike
 
 
 logger = logging.getLogger(__name__)
@@ -763,113 +764,109 @@ def convert_rgb_to_grayscale(image: jax.Array) -> jax.Array:
     return jnp.dot(image, weights)
 
 
+_AFFINE_MATRIX_SHAPE = (2, 3)
+
+
+def affine_transform(
+    image: jax.Array,
+    matrix: ArrayLike,
+    fill_value: float = 0.0,
+) -> jax.Array:
+    """Resample an image under an affine map of its pixel grid, with bilinear interpolation.
+
+    Coordinates are ``(row, column)`` measured from the centre of the pixel grid,
+    ``c = ((h - 1) / 2, (w - 1) / 2)``. The output pixel at ``o`` takes the input at
+    ``L (o - c) + t + c``, where ``matrix = [L | t]``: the matrix maps output to input ("pull"
+    resampling, as ``scipy.ndimage.affine_transform``). A neighbour outside the image takes
+    ``fill_value``, so the output fades into the fill and is continuous in the matrix: this is
+    ``jax.scipy.ndimage.map_coordinates(..., order=1, mode="constant")``, scipy's
+    ``mode="grid-constant"``. Rotation, shear and scale about the centre have ``t = 0``.
+
+    Args:
+        image: Input image array, shape (H, W, C) or (H, W).
+        matrix: The affine map from output to input coordinates, shape (2, 3): the rows of
+            ``[L | t]`` for the row and the column coordinate.
+        fill_value: Value outside the input image.
+
+    Returns:
+        The resampled image, with the input's shape and, for a floating image, its dtype.
+
+    Raises:
+        ValueError: If ``matrix`` is not of shape (2, 3).
+    """
+    if jnp.shape(matrix) != _AFFINE_MATRIX_SHAPE:
+        raise ValueError(
+            f"matrix must have shape {_AFFINE_MATRIX_SHAPE}, the rows of [L | t]; "
+            f"got {jnp.shape(matrix)}"
+        )
+    original_shape = image.shape
+    if len(image.shape) == 2:
+        image = image[..., None]
+    h, w, _ = image.shape
+
+    # Geometry and accumulation in at least float32 (bfloat16 coordinates would misplace pixels),
+    # float64 for a float64 image; the matrix joins it, so a float64 matrix cannot promote a
+    # float32 image.
+    geometry = jnp.promote_types(image.dtype, jnp.float32)
+    linear_and_translation = jnp.asarray(matrix, geometry)
+    center_y, center_x = (h - 1) / 2.0, (w - 1) / 2.0
+    rows, columns = jnp.meshgrid(
+        jnp.arange(h, dtype=geometry) - center_y,
+        jnp.arange(w, dtype=geometry) - center_x,
+        indexing="ij",
+    )
+    source = [
+        linear_and_translation[axis, 0] * rows
+        + linear_and_translation[axis, 1] * columns
+        + linear_and_translation[axis, 2]
+        + center
+        for axis, center in enumerate((center_y, center_x))
+    ]
+
+    def resample(channel: jax.Array) -> jax.Array:
+        return jax.scipy.ndimage.map_coordinates(
+            channel, source, order=1, mode="constant", cval=fill_value
+        )
+
+    resampled = jax.vmap(resample, in_axes=-1, out_axes=-1)(image.astype(geometry))
+
+    if len(original_shape) == 2:
+        resampled = resampled[..., 0]
+
+    # A floating image gets its own dtype back
+    if jnp.issubdtype(image.dtype, jnp.floating):
+        resampled = resampled.astype(image.dtype)
+    return resampled
+
+
 def rotate(
     image: jax.Array,
     angle_rad: float | jax.Array,
     fill_value: float = 0.0,
 ) -> jax.Array:
-    """Rotate image using bilinear interpolation.
+    """Rotate an image about the centre of its pixel grid, with bilinear interpolation.
 
-    This function implements rotation using the inverse transformation approach:
-    1. For each output pixel, compute itssource location in the input image
-    2. Use bilinear interpolation to sample the input image at that location
-    3. Fill empty areas (outside input bounds) with fill_value
+    The centre is ``((h - 1) / 2, (w - 1) / 2)``, so a quarter turn moves pixels as ``rot90``
+    does, and a source point outside the image takes ``fill_value`` in place of each missing
+    neighbour, so the output is continuous in the angle. This is
+    ``scipy.ndimage.rotate(..., order=1, mode="grid-constant", reshape=False)``, through
+    ``affine_transform``.
 
     Args:
         image: Input image array, shape (H, W, C) or (H, W).
         angle_rad: Rotation angle in radians (counter-clockwise), a constant or a value
             drawn for this record.
-        fill_value: Value to fill empty areas after rotation.
+        fill_value: Value outside the input image.
 
     Returns:
         Rotated image with same shape as input.
     """
-    # Handle 2D grayscale images
-    original_shape = image.shape
-    if len(image.shape) == 2:
-        h, w = image.shape
-        c = 1
-        image = image[..., None]  # Add channel dimension
-    else:
-        h, w, c = image.shape
-
-    # Geometry in at least float32 (bfloat16 coordinates would misplace pixels), float64 for a
-    # float64 image; the angle joins it, so a float64 draw cannot promote a float32 image.
     geometry = jnp.promote_types(image.dtype, jnp.float32)
     angle = jnp.asarray(angle_rad, geometry)
-
-    # Create rotation matrix (inverse transformation)
-    cos_angle = jnp.cos(angle)
-    sin_angle = jnp.sin(angle)
-
-    # Center coordinates
-    center_y, center_x = h / 2.0, w / 2.0
-
-    # Create coordinate grids for output image
-    y_coords, x_coords = jnp.meshgrid(
-        jnp.arange(h, dtype=geometry),
-        jnp.arange(w, dtype=geometry),
-        indexing="ij",
+    cos_angle, sin_angle = jnp.cos(angle), jnp.sin(angle)
+    zero = jnp.zeros((), geometry)
+    # The inverse rotation: the transpose of the rotation matrix
+    matrix = jnp.stack(
+        [jnp.stack([cos_angle, sin_angle, zero]), jnp.stack([-sin_angle, cos_angle, zero])]
     )
-
-    # Translate to center
-    y_centered = y_coords - center_y
-    x_centered = x_coords - center_x
-
-    # Apply inverse rotation to find source coordinates
-    # (inverse rotation = transpose of rotation matrix)
-    y_rotated = cos_angle * y_centered + sin_angle * x_centered + center_y
-    x_rotated = -sin_angle * y_centered + cos_angle * x_centered + center_x
-
-    # Bilinear interpolation
-    y0 = jnp.floor(y_rotated).astype(jnp.int32)
-    x0 = jnp.floor(x_rotated).astype(jnp.int32)
-    y1 = y0 + 1
-    x1 = x0 + 1
-
-    # Compute interpolation weights
-    wy1 = y_rotated - y0.astype(geometry)
-    wx1 = x_rotated - x0.astype(geometry)
-    wy0 = 1.0 - wy1
-    wx0 = 1.0 - wx1
-
-    # Clamp coordinates to valid range
-    y0 = jnp.clip(y0, 0, h - 1)
-    y1 = jnp.clip(y1, 0, h - 1)
-    x0 = jnp.clip(x0, 0, w - 1)
-    x1 = jnp.clip(x1, 0, w - 1)
-
-    # Create mask for valid pixels (within bounds for bilinear interpolation)
-    # For bilinear interpolation, we need y_rotated in [0, h-1] and x_rotated in [0, w-1]
-    # to ensure we can sample from 4 neighboring pixels
-    valid_mask = (y_rotated >= 0) & (y_rotated <= h - 1) & (x_rotated >= 0) & (x_rotated <= w - 1)
-    valid_mask = valid_mask[..., None]  # Add channel dimension
-
-    # Sample image at four corners using advanced indexing
-    # Reshape image to (H*W, C) for indexing, then reshape back
-    img_flat = image.reshape(-1, c)
-
-    img_y0_x0 = jnp.take(img_flat, y0 * w + x0, axis=0).reshape(h, w, c)
-    img_y0_x1 = jnp.take(img_flat, y0 * w + x1, axis=0).reshape(h, w, c)
-    img_y1_x0 = jnp.take(img_flat, y1 * w + x0, axis=0).reshape(h, w, c)
-    img_y1_x1 = jnp.take(img_flat, y1 * w + x1, axis=0).reshape(h, w, c)
-
-    # Perform bilinear interpolation
-    rotated_image = (
-        wy0[..., None] * wx0[..., None] * img_y0_x0
-        + wy0[..., None] * wx1[..., None] * img_y0_x1
-        + wy1[..., None] * wx0[..., None] * img_y1_x0
-        + wy1[..., None] * wx1[..., None] * img_y1_x1
-    )
-
-    # Apply mask and fill value for out-of-bounds regions
-    rotated_image = jnp.where(valid_mask, rotated_image, fill_value)
-
-    # Restore original shape (remove channel dimension if 2D input)
-    if len(original_shape) == 2:
-        rotated_image = rotated_image[..., 0]
-
-    # A floating image gets its own dtype back
-    if jnp.issubdtype(image.dtype, jnp.floating):
-        rotated_image = rotated_image.astype(image.dtype)
-    return rotated_image
+    return affine_transform(image, matrix, fill_value=fill_value)
