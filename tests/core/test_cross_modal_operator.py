@@ -73,8 +73,9 @@ class TestCrossModalOperatorInitialization:
         rngs = nnx.Rngs(0)
         operator = ConcreteFusionOperator(config, rngs=rngs)
 
-        assert operator.config.input_fields == ["image_emb", "text_emb"]
-        assert operator.config.output_fields == ["fused_emb"]
+        assert operator.config.input_fields == ("image_emb", "text_emb")
+        assert operator.config.output_fields == ("fused_emb",)
+        assert isinstance(hash(nnx.split(operator)[0]), int)
         assert operator.stochastic is False
         assert operator.stream_name is None
 
@@ -89,8 +90,9 @@ class TestCrossModalOperatorInitialization:
         rngs = nnx.Rngs(0, contrastive=1)
         operator = StochasticContrastiveOperator(config, rngs=rngs)
 
-        assert operator.config.input_fields == ["anchor_emb", "positive_emb"]
-        assert operator.config.output_fields == ["similarity"]
+        assert operator.config.input_fields == ("anchor_emb", "positive_emb")
+        assert operator.config.output_fields == ("similarity",)
+        assert isinstance(hash(nnx.split(operator)[0]), int)
         assert operator.stochastic is True
         assert operator.stream_name == "contrastive"
 
