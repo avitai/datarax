@@ -401,7 +401,10 @@ def test_every_uv_cache_is_pruned_before_it_is_saved() -> None:
             for step in job.get("steps", []):
                 if not str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
                     continue
-                if step.get("with", {}).get("prune-cache") is not True:
+                step_with = step.get("with") or {}
+                if step_with.get("enable-cache") is False:
+                    continue
+                if step_with.get("prune-cache") is not True:
                     unpruned.append(f"{workflow_path.name}:{job_name}")
 
     assert unpruned == [], f"setup-uv steps saving an unpruned cache: {unpruned}"
@@ -851,9 +854,11 @@ def test_a_quiet_night_runs_no_macos_job() -> None:
     workflow = yaml.safe_load(MACOS_WORKFLOW.read_text())
     compare = next(s for s in workflow["jobs"]["main_moved"]["steps"] if s.get("id") == "compare")
 
-    assert compare.get("if") == "github.event_name == 'schedule'"
-    assert "--status success" in compare["run"]
-    assert "--event schedule" in compare["run"]
+    assert re.fullmatch(
+        r"avitai/substrax/\.github/actions/main-moved@[0-9a-f]{40}",
+        str(compare.get("uses", "")),
+    )
+    assert compare.get("with") == {"workflow": "macos.yml"}
     for name, job in workflow["jobs"].items():
         if name != "main_moved":
             assert job.get("if") == "needs.main_moved.outputs.unchanged != 'true'", name
@@ -939,7 +944,7 @@ def test_the_release_workflow_matches_stack_conventions() -> None:
 # The lockfile audit also lives in substrax, pinned by commit: it exports every extra the lock
 # resolves and runs a pinned pip-audit through uvx, isolated from the project, on each export,
 # against both its PyPI and OSV services.
-AUDIT_ACTION = "avitai/substrax/.github/actions/audit-lock@f05e0e5271e1218fbeee398b5f0a6d72465497db"
+AUDIT_ACTION = "avitai/substrax/.github/actions/audit-lock@c085aa3ba397546bee6bcec9bd14f001a8b59360"
 
 
 def test_the_security_audit_reads_every_extra_in_the_lock() -> None:
