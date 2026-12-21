@@ -367,3 +367,38 @@ class TestSourcesUnderTransforms:
         with expect_compiles(1):
             jax.block_until_ready(gather(a, words, a.device_columns()))
             jax.block_until_ready(gather(b, words, b.device_columns()))
+
+
+class TestPublicBatchingExports:
+    """Public indexed-source batching helpers re-exported from ``datarax.sources``."""
+
+    def test_sources_exports_indexed_batching_helpers(self) -> None:
+        import datarax.sources as sources_pkg
+
+        expected = (
+            "HostColumns",
+            "host_rows",
+            "low_words",
+            "named_batch",
+            "read_host_batch",
+            "run_words",
+        )
+        for name in expected:
+            assert name in sources_pkg.__all__, f"{name} missing from datarax.sources.__all__"
+            assert hasattr(sources_pkg, name), f"{name} missing from datarax.sources"
+
+        columns = sources_pkg.HostColumns({"x": np.arange(10, dtype=np.float32)})
+        words = _words([2, 3, 4])
+        rows = sources_pkg.host_rows(words, 10)
+        np.testing.assert_array_equal(rows, np.array([2, 3, 4]))
+        np.testing.assert_array_equal(sources_pkg.low_words(words, 10), np.array([2, 3, 4]))
+        np.testing.assert_array_equal(sources_pkg.run_words(rows), words)
+
+        batch = sources_pkg.read_host_batch(columns.value, 10, words, epochs=1, contiguous=True)
+        np.testing.assert_array_equal(batch["x"], np.array([2.0, 3.0, 4.0], dtype=np.float32))
+        np.testing.assert_array_equal(batch.epochs, np.array([1, 1, 1], dtype=np.int32))
+
+        direct = sources_pkg.named_batch(
+            {"x": np.array([2.0, 3.0, 4.0], dtype=np.float32)}, words, 1
+        )
+        np.testing.assert_array_equal(direct["x"], batch["x"])

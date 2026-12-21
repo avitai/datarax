@@ -551,3 +551,290 @@ class TestStandardizeOperatorBehaviorAndTransforms:
             check=False,
         )
         assert result.returncode == 0, f"NNX_GRAPH_MODE=false failed: {result.stderr}"
+
+
+class TestStandardizeOperatorChannelAxisAndChunks:
+    """1D channel_axis broadcasting, mixed-rank refusal, and streaming from_chunks."""
+
+    def test_channel_axis_config_and_stats_validation(self) -> None:
+        with pytest.raises(TypeError, match="channel_axis"):
+            StandardizeOperatorConfig(channel_axis=True)
+        with pytest.raises(TypeError, match="channel_axis"):
+            StandardizeOperatorConfig(channel_axis=1.5)  # type: ignore[arg-type]
+
+        with pytest.raises(ValueError, match="1D per-channel"):
+            StandardizeOperator(
+                StandardizeOperatorConfig(channel_axis=-1),
+                mean=jnp.ones((1, 3)),
+                std=jnp.ones((1, 3)),
+            )
+
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(channel_axis=-1),
+            mean=jnp.array([1.0, 2.0, 3.0]),
+            std=jnp.array([0.5, 1.0, 2.0]),
+        )
+        with pytest.raises(ValueError, match="1D per-channel"):
+            op.set_statistics({"mean": jnp.ones((1, 3)), "std": jnp.ones((1, 3))})
+
+    def test_channel_axis_fit_mutual_exclusion_and_errors(self) -> None:
+        data = np.arange(24, dtype=np.float32).reshape(2, 3, 2, 2)
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            StandardizeOperator.from_data(data, reduce_axes=(0, 2, 3), channel_axis=1)
+        with pytest.raises(ValueError, match="keepdims=True"):
+            StandardizeOperator.from_data(data, channel_axis=1, keepdims=True)
+        with pytest.raises(ValueError, match="squeeze_batch_axis=True"):
+            StandardizeOperator.from_data(data, channel_axis=1, squeeze_batch_axis=True)
+        with pytest.raises(ValueError, match="disagrees"):
+            StandardizeOperator.from_data(
+                data,
+                channel_axis=1,
+                config=StandardizeOperatorConfig(channel_axis=-1),
+            )
+        with pytest.raises(ValueError, match="at least a 2D array"):
+            StandardizeOperator.from_data(np.array([1.0, 2.0, 3.0]), channel_axis=0)
+        with pytest.raises(ValueError, match="out of bounds"):
+            StandardizeOperator.from_data(data, channel_axis=5)
+
+    def test_channel_axis_works_across_record_batch_and_rollout_ranks(self) -> None:
+        rng = np.random.default_rng(11)
+        train_nchw = rng.normal(loc=10.0, scale=3.0, size=(16, 3, 4, 5)).astype(np.float32)
+        op = StandardizeOperator.from_data(
+            train_nchw,
+            channel_axis=1,
+            config=StandardizeOperatorConfig(field_key="x"),
+        )
+        # Positive axis 1 on 4D (N, C, H, W) canonicalizes to trailing -3.
+        assert op.config.channel_axis == -3
+        stats = op.get_statistics()
+        assert stats is not None
+        assert stats["mean"].shape == (3,)
+        assert stats["std"].shape == (3,)
+
+        # Works on 4D batch via op(batch) (single-record apply sees 3D (C, H, W)).
+        batch = _make_batch(jnp.asarray(train_nchw))
+        out_batch = op(batch)
+        assert out_batch.data["x"].shape == (16, 3, 4, 5)
+
+        # Works on 3D single record, 4D batch, and 5D (B, T, C, H, W) rollout via transform.
+        rollout = rng.normal(loc=10.0, scale=3.0, size=(2, 4, 3, 4, 5)).astype(np.float32)
+        z_rollout = op.transform(jnp.asarray(rollout))
+        assert z_rollout.shape == rollout.shape
+
+        ref_mean = np.mean(train_nchw.astype(np.float64), axis=(0, 2, 3))
+        ref_std = np.std(train_nchw.astype(np.float64), axis=(0, 2, 3))
+        ref_z, kappa = _mixed_condition_standardize(
+            rollout.astype(np.float64),
+            ref_mean.reshape(1, 1, 3, 1, 1),
+            ref_std.reshape(1, 1, 3, 1, 1),
+        )
+        assert_forward_error(z_rollout, ref_z, condition=kappa, what="5D channel_axis rollout")
+
+        # Exact inverse round-trip on batch and 5D rollout.
+        back_batch = op.inverse(out_batch)
+        rt_kappa = _mixed_condition_round_trip(
+            train_nchw.astype(np.float64), ref_mean.reshape(1, 3, 1, 1)
+        )
+        assert_forward_error(
+            back_batch.data["x"],
+            train_nchw.astype(np.float64),
+            condition=rt_kappa,
+            what="channel_axis batch inverse round-trip",
+        )
+
+        # output_spec validates channel size and preserves shape/dtype.
+        spec_in = {"x": jax.ShapeDtypeStruct((3, 4, 5), jnp.float32)}
+        spec_out = op.output_spec(spec_in)
+        assert spec_out["x"] == jax.ShapeDtypeStruct((3, 4, 5), jnp.float32)
+
+        with pytest.raises(ValueError, match="channel_axis=-3"):
+            op.output_spec({"x": jax.ShapeDtypeStruct((4, 4, 5), jnp.float32)})
+        with pytest.raises(ValueError, match="channel_axis=-3"):
+            op.transform(jnp.ones((2, 4, 4, 5), dtype=jnp.float32))
+        with pytest.raises(ValueError, match="out of bounds"):
+            op.transform(jnp.ones((4, 5), dtype=jnp.float32))
+        with pytest.raises(ValueError, match="0D array"):
+            StandardizeOperator(
+                StandardizeOperatorConfig(channel_axis=-1),
+                mean=jnp.array([0.0]),
+                std=jnp.array([1.0]),
+            ).transform(jnp.asarray(1.0))
+
+    def test_mixed_rank_and_shape_expansion_refused_in_apply_and_output_spec(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(field_key="x"),
+            mean=jnp.ones((3, 1, 1), dtype=jnp.float32),
+            std=jnp.ones((3, 1, 1), dtype=jnp.float32),
+        )
+        # 2D input with 3D stats would silently rank-promote without validation.
+        with pytest.raises(ValueError, match="fewer dimensions"):
+            op.transform(jnp.ones((4, 4), dtype=jnp.float32))
+        with pytest.raises(ValueError, match="fewer dimensions"):
+            op.output_spec({"x": jax.ShapeDtypeStruct((4, 4), jnp.float32)})
+
+        # Same rank but stats axis > 1 over input axis == 1 would expand input shape.
+        op_2d = StandardizeOperator(
+            StandardizeOperatorConfig(field_key="x"),
+            mean=jnp.ones((2, 3), dtype=jnp.float32),
+            std=jnp.ones((2, 3), dtype=jnp.float32),
+        )
+        with pytest.raises(ValueError, match="would expand input shape"):
+            op_2d.transform(jnp.ones((1, 3), dtype=jnp.float32))
+        with pytest.raises(ValueError, match="would expand input shape"):
+            op_2d.output_spec({"x": jax.ShapeDtypeStruct((1, 3), jnp.float32)})
+
+    def test_channel_axis_jax_transforms_strict_dtype_and_debug_nans(self) -> None:
+        op = StandardizeOperator(
+            StandardizeOperatorConfig(channel_axis=-1),
+            mean=jnp.array([1.0, -3.0, 2.0], dtype=jnp.float32),
+            std=jnp.array([2.0, 4.0, 0.5], dtype=jnp.float32),
+        )
+        x = jnp.ones((4, 2, 3), dtype=jnp.float32)
+
+        with jax.numpy_dtype_promotion("strict"), jax.debug_nans(True):
+
+            @nnx.jit
+            def run_fwd(m: StandardizeOperator, v: jax.Array) -> jax.Array:
+                return m.transform(v)
+
+            with expect_compiles(1):
+                z = run_fwd(op, x)
+            with expect_compiles(0):
+                z2 = run_fwd(op, x)
+            np.testing.assert_array_equal(np.asarray(z), np.asarray(z2))
+
+            grad_x = jax.grad(lambda v: jnp.sum(op.transform(v)))(x)
+            expected_grad = np.broadcast_to(np.array([0.5, 0.25, 2.0], dtype=np.float32), (4, 2, 3))
+            np.testing.assert_array_equal(np.asarray(grad_x), expected_grad)
+
+            vmapped = jax.vmap(op.transform)(x)
+            np.testing.assert_array_equal(np.asarray(vmapped), np.asarray(z))
+
+    def test_from_chunks_matches_from_data_and_handles_edge_cases(self) -> None:
+        rng = np.random.default_rng(99)
+        data = rng.normal(loc=50.0, scale=4.0, size=(25, 3, 4, 4)).astype(np.float32)
+        chunks = [data[:7], data[7:7], data[7:19], data[19:]]  # uneven + empty chunk
+
+        op_full = StandardizeOperator.from_data(data, channel_axis=1)
+        op_stream = StandardizeOperator.from_chunks(chunks, channel_axis=1)
+        assert op_stream.config.channel_axis == -3
+        full_stats = op_full.get_statistics()
+        stream_stats = op_stream.get_statistics()
+        assert full_stats is not None and stream_stats is not None
+
+        data64 = data.astype(np.float64)
+        ref_mean = np.mean(data64, axis=(0, 2, 3))
+        ref_std = np.std(data64, axis=(0, 2, 3))
+        mean_kappa = max(
+            float(
+                np.linalg.norm(np.mean(np.abs(data64), axis=(0, 2, 3))) / np.linalg.norm(ref_mean)
+            ),
+            1.0,
+        )
+        std_kappa = max(
+            float(
+                np.linalg.norm(
+                    np.mean(
+                        np.abs(data64) + np.abs(ref_mean.reshape(1, 3, 1, 1)),
+                        axis=(0, 2, 3),
+                    )
+                    / ref_std
+                )
+                / np.linalg.norm(np.ones_like(ref_std))
+            ),
+            1.0,
+        )
+        assert_forward_error(
+            stream_stats["mean"], ref_mean, condition=mean_kappa, what="from_chunks mean"
+        )
+        assert_forward_error(
+            stream_stats["std"], ref_std, condition=std_kappa, what="from_chunks std"
+        )
+
+        # Empty int64 chunk followed by valid int64 chunk must not crash on min/max.
+        int_chunks = [
+            np.empty((0, 2), dtype=np.int64),
+            np.array([[10, 20], [14, 28]], dtype=np.int64),
+        ]
+        op_int = StandardizeOperator.from_chunks(int_chunks)
+        int_stats = op_int.get_statistics()
+        assert int_stats is not None
+        np.testing.assert_array_equal(
+            np.asarray(int_stats["mean"]), np.array([12.0, 24.0], dtype=np.float32)
+        )
+
+        # Float64 preservation under x64 + strict dtype promotion.
+        with jax.enable_x64(True), jax.numpy_dtype_promotion("strict"):
+            f64 = rng.normal(loc=1e6, scale=1.5, size=(20, 2)).astype(np.float64)
+            op_64 = StandardizeOperator.from_chunks([f64[:8], f64[8:]])
+            s64 = op_64.get_statistics()
+            assert s64 is not None
+            assert s64["mean"].dtype == jnp.float64
+            ref_f64_mean = np.mean(f64, axis=0)
+            ref_f64_std = np.std(f64, axis=0)
+            f64_mean_kappa = max(
+                float(np.linalg.norm(np.mean(np.abs(f64), axis=0)) / np.linalg.norm(ref_f64_mean)),
+                1.0,
+            )
+            f64_std_kappa = max(
+                float(
+                    np.linalg.norm(
+                        np.mean(np.abs(f64) + np.abs(ref_f64_mean), axis=0) / ref_f64_std
+                    )
+                    / np.linalg.norm(np.ones_like(ref_f64_std))
+                ),
+                1.0,
+            )
+            assert_forward_error(
+                s64["mean"], ref_f64_mean, condition=f64_mean_kappa, what="from_chunks float64 mean"
+            )
+            assert_forward_error(
+                s64["std"], ref_f64_std, condition=f64_std_kappa, what="from_chunks float64 std"
+            )
+
+    def test_from_chunks_validation_errors(self) -> None:
+        with pytest.raises(ValueError, match="empty chunks"):
+            StandardizeOperator.from_chunks([])
+        with pytest.raises(ValueError, match="empty chunks"):
+            StandardizeOperator.from_chunks([np.empty((0, 3), dtype=np.float32)])
+        with pytest.raises(ValueError, match="axis 0"):
+            StandardizeOperator.from_chunks([np.ones((2, 4), dtype=np.float32)], reduce_axes=1)
+        with pytest.raises(ValueError, match="axis 0"):
+            StandardizeOperator.from_chunks([np.ones((2, 4), dtype=np.float32)], channel_axis=0)
+        with pytest.raises(ValueError, match="chunk rank"):
+            StandardizeOperator.from_chunks(
+                [np.ones((2, 3), dtype=np.float32), np.ones((2, 3, 1), dtype=np.float32)]
+            )
+        with pytest.raises(ValueError, match="non-reduced shape"):
+            StandardizeOperator.from_chunks(
+                [np.ones((2, 3), dtype=np.float32), np.ones((2, 4), dtype=np.float32)]
+            )
+        with pytest.raises(ValueError, match="chunk dtype"):
+            StandardizeOperator.from_chunks(
+                [np.ones((2, 3), dtype=np.float32), np.ones((2, 3), dtype=np.float64)]
+            )
+
+        # channel_axis vs config.channel_axis conflict fails fast on chunk 0.
+        yielded = 0
+
+        def _gen():
+            nonlocal yielded
+            for _ in range(5):
+                yielded += 1
+                yield np.ones((2, 3, 2, 2), dtype=np.float32)
+
+        with pytest.raises(ValueError, match="disagrees"):
+            StandardizeOperator.from_chunks(
+                _gen(),
+                channel_axis=1,
+                config=StandardizeOperatorConfig(channel_axis=-1),
+            )
+        assert yielded == 1
+
+        @jax.jit
+        def bad_chunk(x: jax.Array) -> jax.Array:
+            StandardizeOperator.from_chunks([x])
+            return x
+
+        with pytest.raises(ValueError, match="not JAX tracers"):
+            bad_chunk(jnp.ones((2, 3), dtype=jnp.float32))

@@ -600,10 +600,15 @@ class EagerSource(DataSourceModule):
 
 __all__ = [
     "EagerSource",
+    "HostColumns",
     "column_length",
+    "host_rows",
     "is_array_leaf",
+    "low_words",
+    "named_batch",
     "parts_of_records",
     "read_host_batch",
+    "run_words",
     "split_record",
     "stack_records",
     "take_rows",

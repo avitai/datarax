@@ -293,6 +293,39 @@ class TestPipelineAgreement:
         assert len(pipeline) == 3
         assert sum(1 for _ in pipeline) == 3
 
+    @pytest.mark.parametrize("drop_last", [False, True])
+    def test_current_epoch_tracks_iteration_checkpoint_and_reset(self, drop_last: bool) -> None:
+        pipeline = Pipeline(
+            source=_Resizable(6),
+            stages=[],
+            batch_size=4,
+            drop_last=drop_last,
+            num_epochs=3,
+            rngs=nnx.Rngs(0),
+        )
+        assert pipeline.current_epoch == 0
+        it = iter(pipeline)
+        first = next(it)
+        assert first.batch_size == 4
+        assert pipeline.current_epoch == pipeline.host_stage.cursor.epoch
+
+        # Exhaust the remaining batches across epochs.
+        for _ in it:
+            pass
+        assert pipeline.current_epoch == pipeline.host_stage.cursor.epoch
+        assert pipeline.current_epoch >= 2
+
+        # Checkpoint after exhausting the run, advance via reset() to the next epoch, then restore.
+        saved = pipeline.get_state()
+        assert saved["epoch"] == pipeline.current_epoch
+        before_reset = pipeline.current_epoch
+        pipeline.reset()
+        assert pipeline.current_epoch == pipeline.host_stage.cursor.epoch
+        assert pipeline.current_epoch == before_reset + 1
+
+        pipeline.set_state(saved)
+        assert pipeline.current_epoch == saved["epoch"]
+
 
 class TestSession:
     def test_a_session_is_a_checkpointable_iterator(self) -> None:
