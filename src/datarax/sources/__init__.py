@@ -42,7 +42,15 @@ import lazy_loader
 from datarax.sources._disk_provenance import DiskProvenance as DiskProvenance
 from datarax.sources._source_base import StreamingSourceBase as StreamingSourceBase
 from datarax.sources.decoded_copy import open_decoded_copy as open_decoded_copy
-from datarax.sources.eager_source import EagerSource as EagerSource
+from datarax.sources.eager_source import (
+    EagerSource as EagerSource,
+    host_rows as host_rows,
+    HostColumns as HostColumns,
+    low_words as low_words,
+    named_batch as named_batch,
+    read_host_batch as read_host_batch,
+    run_words as run_words,
+)
 from datarax.sources.memory_source import (
     MemorySource as MemorySource,
     MemorySourceConfig as MemorySourceConfig,

@@ -16,7 +16,15 @@ from .array_record_source import (
     ArrayRecordSourceModule as ArrayRecordSourceModule,
 )
 from .decoded_copy import open_decoded_copy as open_decoded_copy
-from .eager_source import EagerSource as EagerSource
+from .eager_source import (
+    EagerSource as EagerSource,
+    host_rows as host_rows,
+    HostColumns as HostColumns,
+    low_words as low_words,
+    named_batch as named_batch,
+    read_host_batch as read_host_batch,
+    run_words as run_words,
+)
 from .hf_source import (
     from_hf as from_hf,
     HFEagerConfig as HFEagerConfig,

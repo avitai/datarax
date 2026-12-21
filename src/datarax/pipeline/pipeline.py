@@ -604,6 +604,11 @@ class Pipeline(nnx.Module):
         return self._host.value
 
     @property
+    def current_epoch(self) -> int:
+        """The epoch host iteration currently stands in (``host_stage.cursor.epoch``)."""
+        return self.host_stage.cursor.epoch
+
+    @property
     def host_plan(self) -> HostPlan:
         """How the host stage reads: the plan of the run opened last, or of single batches.
 

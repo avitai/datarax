@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `StandardizeOperatorConfig.channel_axis` and `StandardizeOperator.from_chunks`: 1D per-channel
+  standardization that broadcasts strictly along a chosen channel axis across single-record,
+  batched, and rollout ranks without silent rank promotion, plus streaming Chan-Golub-LeVeque
+  chunk fitting that merges float64 moments without materializing the full dataset.
+- Public re-exports of indexed-source batching helpers (`HostColumns`, `host_rows`, `low_words`,
+  `named_batch`, `read_host_batch`, `run_words`) from `datarax.sources`.
+- `Pipeline.current_epoch` property exposing `self.host_stage.cursor.epoch`.
+
+### Fixed
+
+- `StandardizeOperator` now validates input rank and broadcast shape compatibility in both
+  `_apply_array` and `output_spec`, refusing mixed-rank or shape-expanding statistics instead of
+  silently rank-promoting inputs.
+
 ## [0.1.22] - 2026-12-19
 
 ### Changed
