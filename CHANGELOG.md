@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.23] - 2026-12-20
+
 ### Added
 
 - `datarax.operators.modality.image.functional.affine_transform(image, matrix, fill_value)`
@@ -21,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `named_batch`, `read_host_batch`, `run_words`) from `datarax.sources`.
 - `Pipeline.current_epoch` property exposing `self.host_stage.cursor.epoch`.
 
+### Changed
+
+- Updated sibling dependency pins to closed ranges `substrax>=0.1.47,<0.1.48` and
+  `calibrax>=0.1.35,<0.1.36`, raised runtime floors to `jax>=0.12.1`, `optax>=0.2.9`,
+  and `orbax-checkpoint>=0.12.13`, and removed `mosaicml-streaming` from the optional
+  `benchmark` extra (its latest `0.13.0` release caps `numpy<2.2`, incompatible with
+  `jax>=0.12.1`).
+
 ### Fixed
 
 - `rotate` (and `RotationOperator`) turns about the centre of the pixel grid, `(h - 1) / 2` and
@@ -34,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StandardizeOperator` now validates input rank and broadcast shape compatibility in both
   `_apply_array` and `output_spec`, refusing mixed-rank or shape-expanding statistics instead of
   silently rank-promoting inputs.
+- Annotated `cents_mapping(dtype: DTypeLike)` and `index_shuffle._encrypt` round keys for clean
+  `pyright --warnings` type checking under JAX `0.12.1` and NumPy `2.5`.
 
 ## [0.1.22] - 2026-12-19
 

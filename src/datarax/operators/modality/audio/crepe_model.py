@@ -17,6 +17,7 @@ import pathlib
 import jax
 import jax.numpy as jnp
 from flax import nnx
+from jax.typing import DTypeLike
 
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 CENTS_PER_BIN = 20
 
 
-def cents_mapping(dtype: jnp.dtype) -> jax.Array:
+def cents_mapping(dtype: DTypeLike) -> jax.Array:
     """The 360 bins' pitches in cents, in ``dtype``: the dtype of the probabilities they weight.
 
     Built where it is used, not at import, where it would take the default dtype of the mode

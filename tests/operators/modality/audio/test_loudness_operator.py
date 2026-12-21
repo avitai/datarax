@@ -344,7 +344,9 @@ def _ddsp_loudness(
     padded = np.pad(audio.astype(np.float64), (n_fft // 2, n_fft // 2))
     n_frames = (len(padded) - n_fft) // hop + 1
     frames = np.stack([padded[i * hop : i * hop + n_fft] for i in range(n_frames)])
-    window = scipy.signal.get_window("hann", n_fft)  # periodic, as tf.signal.hann_window
+    window = np.asarray(
+        scipy.signal.get_window("hann", n_fft), dtype=np.float64
+    )  # periodic, as tf.signal.hann_window
     power = np.abs(np.fft.rfft(frames * window, n=n_fft, axis=-1)) ** 2
     weighting = librosa.A_weighting(librosa.fft_frequencies(sr=sample_rate, n_fft=n_fft))
     average = np.mean(power * 10.0 ** (weighting / 10.0), axis=-1)

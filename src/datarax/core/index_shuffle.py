@@ -123,7 +123,7 @@ def _encrypt[A: (jax.Array, np.ndarray)](high: A, low: A, bits: int, round_keys:
     left_mask = np.uint32((1 << left_bits) - 1)
     right_mask = np.uint32((1 << right_bits) - 1)
 
-    def one_round(halves: tuple[A, A], round_key: A) -> tuple[A, A]:
+    def one_round(halves: tuple[A, A], round_key: A | np.uint32) -> tuple[A, A]:
         left, right = halves
         product_high, product_low = _philox_product(left, left_bits)
         new_left = (product_high ^ round_key) ^ right
