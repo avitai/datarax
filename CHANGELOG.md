@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `datarax.core.cross_modal.CrossModalOperatorConfig`: accept `Sequence[str]` for `input_fields`
+  and `output_fields`, reject bare strings, and store immutable `tuple[str, ...]` fields so frozen
+  configs and `CrossModalOperator` NNX `GraphDef`s are hashable.
+
 ### Changed
 
 - `.github/workflows/{security,macos}.yml`: run venv-free `audit-lock@c085aa3ba397` and `bandit -ll` (`if: !cancelled()`) via `uvx` on `ubuntu-slim`, and replace the inline `macos.yml` `main_moved` check with `avitai/substrax/.github/actions/main-moved@c085aa3ba397` on `ubuntu-slim`.

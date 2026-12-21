@@ -39,6 +39,7 @@ Examples:
 """
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,6 +51,29 @@ from datarax.core.operator import OperatorModule
 
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_field_names(fields: Sequence[str], param_name: str) -> tuple[str, ...]:
+    """Validate a non-empty sequence of non-empty field names and return it as a tuple.
+
+    Args:
+        fields: Sequence of non-empty field name strings.
+        param_name: Parameter name used in validation error messages.
+
+    Returns:
+        Immutable tuple of validated field names.
+
+    Raises:
+        ValueError: If ``fields`` is empty, a bare string, or contains non-string or empty entries.
+    """
+    if not fields or isinstance(fields, str):
+        raise ValueError(f"{param_name} must be a non-empty list")
+
+    normalized = tuple(fields)
+    for field_name in normalized:
+        if not isinstance(field_name, str) or not field_name:
+            raise ValueError(f"All {param_name} must be non-empty strings, got {field_name}")
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -72,10 +96,10 @@ class CrossModalOperatorConfig(OperatorConfig):
           Examples: [image_features, text_features] → alignment_loss
 
     Attributes:
-        input_fields: List of input field names to read from
-                     Examples: ["image_embedding", "text_embedding"]
-        output_fields: List of output field names to write to
-                      Examples: ["fused_embedding", "similarity_score"]
+        input_fields: Sequence of input field names to read from (stored as a tuple)
+                     Examples: ("image_embedding", "text_embedding")
+        output_fields: Sequence of output field names to write to (stored as a tuple)
+                      Examples: ("fused_embedding", "similarity_score")
         operation: Cross-modal operation type
                   Common values: "fusion", "cross_attention", "contrastive", "alignment"
         validate_alignment: Whether to validate input field alignment
@@ -122,10 +146,10 @@ class CrossModalOperatorConfig(OperatorConfig):
 
     # Input fields (multiple modalities)
     # Use kw_only to allow required field after parent's optional fields
-    input_fields: list[str] = field(kw_only=True)
+    input_fields: Sequence[str] = field(kw_only=True)
 
     # Output fields (may produce multiple outputs)
-    output_fields: list[str] = field(kw_only=True)
+    output_fields: Sequence[str] = field(kw_only=True)
 
     # Cross-modal operation type
     operation: str = field(default="fusion", kw_only=True)
@@ -134,36 +158,22 @@ class CrossModalOperatorConfig(OperatorConfig):
     validate_alignment: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:
-        """Validate configuration parameters.
+        """Validate and normalize configuration parameters.
 
-        Validates:
-        1. Parent configuration (OperatorConfig stochastic/statistics rules)
-        2. input_fields is non-empty list of non-empty strings
-        3. output_fields is non-empty list of non-empty strings
-
-        Raises:
-            ValueError: If configuration is invalid
+        Validates parent configuration (``OperatorConfig`` stochastic/statistics
+        rules) and normalizes ``input_fields`` and ``output_fields`` to non-empty
+        tuples of non-empty strings.
         """
         # Call parent validation first (statistics, stochastic rules)
         super().__post_init__()
 
-        # Validate input_fields is non-empty
-        if not self.input_fields:
-            raise ValueError("input_fields must be a non-empty list")
-
-        # Validate all input fields are non-empty strings
-        for field_name in self.input_fields:
-            if not isinstance(field_name, str) or not field_name:
-                raise ValueError(f"All input_fields must be non-empty strings, got {field_name}")
-
-        # Validate output_fields is non-empty
-        if not self.output_fields:
-            raise ValueError("output_fields must be a non-empty list")
-
-        # Validate all output fields are non-empty strings
-        for field_name in self.output_fields:
-            if not isinstance(field_name, str) or not field_name:
-                raise ValueError(f"All output_fields must be non-empty strings, got {field_name}")
+        # Store as immutable tuples so frozen configs and NNX GraphDefs are hashable
+        object.__setattr__(
+            self, "input_fields", _normalize_field_names(self.input_fields, "input_fields")
+        )
+        object.__setattr__(
+            self, "output_fields", _normalize_field_names(self.output_fields, "output_fields")
+        )
 
 
 class CrossModalOperator(OperatorModule):

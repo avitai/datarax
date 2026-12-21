@@ -18,10 +18,11 @@ class TestCrossModalOperatorConfigBasic:
             input_fields=["image_embedding"],
             output_fields=["processed_embedding"],
         )
-        assert config.input_fields == ["image_embedding"]
-        assert config.output_fields == ["processed_embedding"]
+        assert config.input_fields == ("image_embedding",)
+        assert config.output_fields == ("processed_embedding",)
         assert config.operation == "fusion"
         assert config.validate_alignment is True
+        assert isinstance(hash(config), int)
 
     def test_full_config(self):
         """Full config with all parameters should succeed."""
@@ -31,8 +32,8 @@ class TestCrossModalOperatorConfigBasic:
             operation="cross_attention",
             validate_alignment=False,
         )
-        assert config.input_fields == ["image_embedding", "text_embedding"]
-        assert config.output_fields == ["fused_embedding", "similarity_score"]
+        assert config.input_fields == ("image_embedding", "text_embedding")
+        assert config.output_fields == ("fused_embedding", "similarity_score")
         assert config.operation == "cross_attention"
         assert config.validate_alignment is False
 
@@ -57,7 +58,7 @@ class TestCrossModalOperatorConfigInputFieldsValidation:
             input_fields=["embedding"],
             output_fields=["output"],
         )
-        assert config.input_fields == ["embedding"]
+        assert config.input_fields == ("embedding",)
 
     def test_multiple_input_fields(self):
         """Multiple input fields should be valid."""
@@ -65,7 +66,7 @@ class TestCrossModalOperatorConfigInputFieldsValidation:
             input_fields=["image_emb", "text_emb", "audio_emb"],
             output_fields=["fused"],
         )
-        assert config.input_fields == ["image_emb", "text_emb", "audio_emb"]
+        assert config.input_fields == ("image_emb", "text_emb", "audio_emb")
 
     def test_empty_input_fields_raises_error(self):
         """Empty input_fields list should raise ValueError."""
@@ -110,7 +111,7 @@ class TestCrossModalOperatorConfigOutputFieldsValidation:
             input_fields=["input"],
             output_fields=["output"],
         )
-        assert config.output_fields == ["output"]
+        assert config.output_fields == ("output",)
 
     def test_multiple_output_fields(self):
         """Multiple output fields should be valid."""
@@ -118,7 +119,7 @@ class TestCrossModalOperatorConfigOutputFieldsValidation:
             input_fields=["image_emb", "text_emb"],
             output_fields=["fused_emb", "similarity", "alignment_score"],
         )
-        assert config.output_fields == ["fused_emb", "similarity", "alignment_score"]
+        assert config.output_fields == ("fused_emb", "similarity", "alignment_score")
 
     def test_empty_output_fields_raises_error(self):
         """Empty output_fields list should raise ValueError."""
@@ -269,3 +270,16 @@ class TestCrossModalOperatorConfigRealWorldExamples:
         )
         assert len(config.input_fields) == 2
         assert len(config.output_fields) == 3
+
+    def test_bare_string_fields_rejected(self):
+        """Bare string input_fields or output_fields should raise ValueError."""
+        with pytest.raises(ValueError, match="input_fields must be a non-empty list"):
+            CrossModalOperatorConfig(
+                input_fields="image_emb",
+                output_fields=("fused_emb",),
+            )
+        with pytest.raises(ValueError, match="output_fields must be a non-empty list"):
+            CrossModalOperatorConfig(
+                input_fields=("image_emb",),
+                output_fields="fused_emb",
+            )
