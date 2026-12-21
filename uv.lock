@@ -391,7 +391,7 @@ wheels = [
 
 [[package]]
 name = "calibrax"
-version = "0.1.35"
+version = "0.1.36"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -406,9 +406,9 @@ dependencies = [
     { name = "scipy" },
     { name = "substrax" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5d/2a/b6a95bcf22487649312494d60291872ddc825c2112bc2ee033d55cea55d3/calibrax-0.1.35.tar.gz", hash = "sha256:d2cd6e8e61f494946159abc24b5cf9fe6323beb733dc0cb14348c05095484912", size = 318348, upload-time = "2026-12-21T08:35:37.846Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/c1/cef3195113c8e2b191197fb28f2afb8ae1c133617e2f90d0dd7fda7f42fb/calibrax-0.1.36.tar.gz", hash = "sha256:3eba59bde07d0e9005425d0da3b81cc857f0e6a82e4ad1ecb9393dda780dd41a", size = 329666, upload-time = "2026-12-21T23:08:25.765Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/aa/574af168b295fffefc00c4ce5952c489397ee612287fa0b9003f480e6af4/calibrax-0.1.35-py3-none-any.whl", hash = "sha256:5dcde76c9f21569a3ce1bb8781ccbcd0dfe4d83f10c3675d3225d10be9e219b3", size = 392021, upload-time = "2026-12-21T08:35:36.162Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/f7/89aa96d7fa4efc053a4cad3e1e2808a434242af8a70b0330679013c5a261/calibrax-0.1.36-py3-none-any.whl", hash = "sha256:a022c1a73686ddd429c0a6ebf28d86a0239f7a9b1eb21b3c120bf7f37af28c1c", size = 403839, upload-time = "2026-12-21T23:08:23.997Z" },
 ]
 
 [package.optional-dependencies]
@@ -751,7 +751,7 @@ wheels = [
 
 [[package]]
 name = "datarax"
-version = "0.1.23"
+version = "0.1.24"
 source = { editable = "." }
 dependencies = [
     { name = "array-record" },
@@ -1133,8 +1133,8 @@ requires-dist = [
     { name = "bandit", extras = ["toml"], marker = "extra == 'dev'", specifier = ">=1.8.0" },
     { name = "beartype", marker = "extra == 'test'", specifier = ">=0.14.1" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.0.3" },
-    { name = "calibrax", specifier = ">=0.1.35,<0.1.36" },
-    { name = "calibrax", extras = ["wandb"], marker = "extra == 'wandb'", specifier = ">=0.1.35,<0.1.36" },
+    { name = "calibrax", specifier = ">=0.1.36,<0.1.37" },
+    { name = "calibrax", extras = ["wandb"], marker = "extra == 'wandb'", specifier = ">=0.1.36,<0.1.37" },
     { name = "click", marker = "extra == 'benchmark'", specifier = ">=8.1" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7" },
     { name = "coverage", marker = "extra == 'test'", specifier = ">=7" },
@@ -1225,8 +1225,8 @@ requires-dist = [
     { name = "soundfile", marker = "extra == 'data'", specifier = ">=0.12.1" },
     { name = "spdl", marker = "sys_platform == 'linux' and extra == 'test'", specifier = ">=0.1" },
     { name = "spdl", marker = "extra == 'benchmark'", specifier = ">=0.1" },
-    { name = "substrax", specifier = ">=0.1.47,<0.1.48" },
-    { name = "substrax", extras = ["notebooks", "testing"], marker = "extra == 'test'", specifier = ">=0.1.47,<0.1.48" },
+    { name = "substrax", specifier = ">=0.1.49,<0.1.50" },
+    { name = "substrax", extras = ["notebooks", "testing"], marker = "extra == 'test'", specifier = ">=0.1.49,<0.1.50" },
     { name = "tabulate", marker = "extra == 'benchmark'", specifier = ">=0.9" },
     { name = "tensorflow", marker = "extra == 'tfds'", specifier = ">=2.20.0" },
     { name = "tensorflow-datasets", marker = "extra == 'benchmark'", specifier = ">=4.9.10" },
@@ -5611,7 +5611,7 @@ wheels = [
 
 [[package]]
 name = "substrax"
-version = "0.1.47"
+version = "0.1.49"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "chex" },
@@ -5623,9 +5623,9 @@ dependencies = [
     { name = "orbax-checkpoint" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d0/95/eff5814ad92ee685ffaef819bc44a4bcfc19090ad8a0fec85728493b573c/substrax-0.1.47.tar.gz", hash = "sha256:f80426b3dab5d0ee8de1a5f368d14239d992f23a27d9f97c86e3391e874597bd", size = 307340, upload-time = "2026-12-21T02:35:52.53Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/84/f9bfbd14c1210651380c149c4288e2297deae557d36473c83f59718e3948/substrax-0.1.49.tar.gz", hash = "sha256:73cad5c746c71ab796daf5502ef47a175192da737617b33bae94f5f6beffc9cf", size = 312019, upload-time = "2026-12-21T22:53:08.771Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ab/33/b8adb974c7b8cdb8f31041476d3fa610bf30466659c055e149e0e9c6681e/substrax-0.1.47-py3-none-any.whl", hash = "sha256:6604e67cff1f107c893c574a8b439a4f5c2627a19ccc59a56bc0fa3b915679e8", size = 363831, upload-time = "2026-12-21T02:35:50.879Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/b1/5b028ee2c6037c1ae836f3b2f5a0acd8b74eb4652780c403d06afe986e49/substrax-0.1.49-py3-none-any.whl", hash = "sha256:71068345c93d08993f1f15c74dfc049e4a979de4d44102d25a01e79781c60d47", size = 369129, upload-time = "2026-12-21T22:53:06.861Z" },
 ]
 
 [package.optional-dependencies]

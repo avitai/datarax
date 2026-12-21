@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.24] - 2026-12-21
+
 ### Fixed
 
 - `datarax.core.cross_modal.CrossModalOperatorConfig`: accept `Sequence[str]` for `input_fields`
@@ -15,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated sibling dependency pins to closed ranges `substrax>=0.1.49,<0.1.50` and
+  `calibrax>=0.1.36,<0.1.37`.
 - `.github/workflows/{security,macos}.yml`: run venv-free `audit-lock@c085aa3ba397` and `bandit -ll` (`if: !cancelled()`) via `uvx` on `ubuntu-slim`, and replace the inline `macos.yml` `main_moved` check with `avitai/substrax/.github/actions/main-moved@c085aa3ba397` on `ubuntu-slim`.
 - `.github/workflows/build-verification.yml`, `.github/workflows/upstream-compat.yml`,
   `deploy/modal_app.py`, `pyproject.toml`: constrain PR wheel verification to exported `uv.lock`
