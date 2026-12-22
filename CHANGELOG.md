@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `tests/benchmarks/test_p5_checkpoint_speed.py`: align the raw Orbax comparison baseline with
+  the Orbax V1 `training.Checkpointer` that `substrax.checkpoint.OrbaxCheckpointStore` now wraps
+  (keeping the `<= 1.5x` cycle-overhead target unchanged).
+
 ## [0.1.24] - 2026-12-21
 
 ### Fixed
