@@ -147,6 +147,7 @@ class CrepeModel(nnx.Module):
                     momentum=0.0,
                     epsilon=0.0010000000474974513,
                     use_running_average=False,
+                    use_fast_variance=False,
                     rngs=rngs,
                 )
             )
