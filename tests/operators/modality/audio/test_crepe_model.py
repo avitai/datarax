@@ -168,6 +168,35 @@ class TestCrepeTrainEval:
         for dp in model.dropouts:
             assert dp.deterministic is False, "Dropout should be active in train"
 
+    def test_batch_norms_disable_fast_variance_for_float32_stability(self):
+        """Every BatchNorm disables fast E[x^2]-E[x]^2 variance to avoid float32 cancellation."""
+        model = CrepeModel(capacity="tiny", rngs=nnx.Rngs(0))
+        model.train()
+
+        for bn in model.batch_norms:
+            assert bn.use_fast_variance is False
+
+        # High-mean, unit-variance activations trigger catastrophic cancellation under
+        # E[x^2] - E[x]^2 in float32; centered variance keeps normalized activations unit-scale.
+        bn0 = model.batch_norms[0]
+        base = jax.random.normal(jax.random.key(7), (2, 16, bn0.num_features), dtype=jnp.float32)
+        shifted = jnp.float32(1e4) + base
+
+        @nnx.jit
+        def run_bn(layer: nnx.BatchNorm, x: jax.Array) -> jax.Array:
+            return layer(x, use_running_average=False)
+
+        with jax.debug_nans(True), jax.debug_infs(True):
+            out = run_bn(bn0, shifted)
+            full_out = nnx.jit(lambda m, inp: m(inp, use_running_average=False))(
+                model, jax.random.normal(jax.random.key(11), (2, 1024, 1), dtype=jnp.float32)
+            )
+
+        assert jnp.all(jnp.isfinite(out))
+        assert float(jnp.max(jnp.abs(jnp.std(out, axis=(0, 1)) - 1.0))) < 1e-2
+        assert full_out.shape == (2, 360)
+        assert jnp.all(jnp.isfinite(full_out))
+
 
 # ============================================================================
 # JIT / vmap Compatibility
