@@ -284,9 +284,9 @@ def test_steady_steps_upload_no_records(tfds_fixture: TFDSFixture) -> None:
     iterated.close()
 
 
+@pytest.mark.accelerator(kind="gpu")
 def test_steady_steps_read_nothing_back_to_the_host(tfds_fixture: TFDSFixture) -> None:
-    if not device_to_host_raises():
-        pytest.skip("the device-to-host guard does not fire on this backend (host memory)")
+    assert device_to_host_raises(), "the device-to-host guard does not fire here"
     iterated = _pipeline(_source(tfds_fixture))
     session = iter(iterated)
     pipeline = _pipeline(_source(tfds_fixture))

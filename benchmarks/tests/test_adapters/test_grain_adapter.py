@@ -4,13 +4,7 @@ TDD: Tests written first. Design ref: Section 7.3 of the benchmark report.
 Grain is a Tier 1 (JAX ecosystem) alternative — already a base dependency.
 """
 
-import pytest
-
 from benchmarks.tests.test_adapters.conftest import assert_valid_iteration_result
-
-
-grain = pytest.importorskip("grain")
-pytest.importorskip("grain.sources", reason="Grain installation incomplete")
 
 
 class TestGrainAdapterProperties:

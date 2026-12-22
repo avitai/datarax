@@ -499,9 +499,9 @@ def test_a_crossing_batch_draws_as_the_same_records_in_batches_that_do_not_cross
         np.testing.assert_array_equal(value, aligned[record])
 
 
+@pytest.mark.accelerator(kind="gpu")
 def test_no_transfer_to_the_host_happens_inside_the_steps() -> None:
-    if not device_to_host_raises():
-        pytest.skip("the device-to-host guard does not fire on this backend (host memory)")
+    assert device_to_host_raises(), "the device-to-host guard does not fire here"
     pipeline = _pipeline(_stream(), [_JitteredScale()], num_epochs=2)
     with jax.transfer_guard_device_to_host("disallow"):
         outputs = [jax.block_until_ready(batch["x"]) for batch in pipeline]

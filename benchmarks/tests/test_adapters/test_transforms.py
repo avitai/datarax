@@ -4,6 +4,8 @@ TDD: Write tests first per Core Principle #2.
 Verifies array-level transforms used by Grain, Datarax, PyTorch, and SPDL adapters.
 """
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -44,7 +46,6 @@ class TestNormalizeUint8:
         assert result.dtype == np.float32
 
     def test_works_with_jax_arrays(self):
-        jnp = pytest.importorskip("jax.numpy")
         arr = jnp.array([0, 128, 255], dtype=jnp.uint8)
         result = normalize_uint8(arr)
         assert result.dtype == jnp.float32
@@ -52,8 +53,6 @@ class TestNormalizeUint8:
 
     def test_jit_safe_with_tree_map(self):
         """Verify normalize_uint8 works inside jax.jit via tree.map — zero overhead."""
-        jax = pytest.importorskip("jax")
-        jnp = jax.numpy
 
         @jax.jit
         def apply_normalize(x):
@@ -81,15 +80,12 @@ class TestCastToFloat32:
         np.testing.assert_array_equal(result, arr)
 
     def test_works_with_jax_arrays(self):
-        jnp = pytest.importorskip("jax.numpy")
         arr = jnp.array([1, 2, 3], dtype=jnp.int32)
         result = cast_to_float32(arr)
         assert result.dtype == jnp.float32
 
     def test_jit_safe_with_tree_map(self):
         """Verify cast_to_float32 works inside jax.jit via tree.map — zero overhead."""
-        jax = pytest.importorskip("jax")
-        jnp = jax.numpy
 
         @jax.jit
         def apply_cast(x):

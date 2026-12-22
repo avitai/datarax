@@ -3,19 +3,14 @@
 Uses TimingCollector for measurement (replaces AdvancedProfiler).
 """
 
+from pathlib import Path
+from typing import Any, cast
+
+import grain
 import pytest
+from calibrax.profiling import TimingCollector
 
 from datarax.utils.console import emit
-
-
-grain = pytest.importorskip("grain")
-pytest.importorskip("grain.samplers")
-pytest.importorskip("grain.sharding")
-pytest.importorskip("grain.transforms")
-
-from pathlib import Path
-
-from calibrax.profiling import TimingCollector
 
 
 # Path to the converted dataset directory (in gitignored tests/data)
@@ -36,7 +31,7 @@ class TestRealIO:
         results = {}
 
         for workers in [0, 4, 8, 16]:
-            records = grain.sources.ArrayRecordDataSource([str(p) for p in shards])
+            records = cast(Any, grain.sources.ArrayRecordDataSource([str(p) for p in shards]))
 
             loader = grain.DataLoader(
                 data_source=records,

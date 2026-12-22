@@ -182,14 +182,14 @@ class TestTheTrainStep:
         )
         np.testing.assert_array_equal(scanned, np.asarray(single[: len(scanned)]))
 
+    @pytest.mark.devices(2)
     @pytest.mark.parametrize("kind", _KINDS)
     def test_a_batch_sharded_over_a_data_axis_gives_each_record_its_unsharded_result(
         self, sources: dict[str, Any], kind: str
     ) -> None:
         """``shard_map`` over the batch's record axis: each device runs the DAG on its rows."""
         devices = jax.devices()[:_BATCH]
-        if len(devices) < 2:
-            pytest.skip("needs at least two devices")
+        assert len(devices) >= 2
         mesh = Mesh(np.array(devices), ("data",))
         pipe = _pipeline(sources[kind]())
         batch = next(iter(pipe.raw_batches()))

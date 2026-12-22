@@ -26,7 +26,11 @@ generator = load_script("generate_per_record_outputs")
 
 WHOLE_BATCH_CASES = {"batch mix mixup", "batch mix cutmix"}
 
-CASES = [pytest.param(build, data, id=name) for name, build, data in generator.CASES]
+RECORD_CASES = [
+    pytest.param(build, data, id=name)
+    for name, build, data in generator.CASES
+    if name not in WHOLE_BATCH_CASES
+]
 
 
 def _stacked(operator: OperatorModule, data: dict[str, Any]) -> tuple[Any, Any]:
@@ -45,13 +49,12 @@ def test_the_whole_batch_cases_are_exactly_the_batch_mixers() -> None:
 
 
 @pytest.mark.parametrize("mode", ["train", "eval"])
-@pytest.mark.parametrize(("build", "data"), CASES)
+@pytest.mark.parametrize(("build", "data"), RECORD_CASES)
 def test_stacking_apply_record_equals_the_batch_form(
     build: Callable[[], OperatorModule], data: dict[str, Any], mode: str
 ) -> None:
     operator = build()
-    if not operator.has_record_form:
-        pytest.skip("a whole-batch operator has no per-record form (the batch mixers)")
+    assert operator.has_record_form
     getattr(operator, mode)()
     stacked, batched = _stacked(operator, data)
     jax.tree.map(
