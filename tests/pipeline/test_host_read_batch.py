@@ -171,9 +171,9 @@ class TestNoPerBatchTransfer:
             for _ in range(3):
                 jax.block_until_ready(step(pipeline, columns).indices)
 
+    @pytest.mark.accelerator(kind="gpu")
     def test_neither_reads_back_to_the_host(self, name: str) -> None:
-        if not device_to_host_raises():
-            pytest.skip("the device-to-host guard does not fire on this backend (host memory)")
+        assert device_to_host_raises(), "the device-to-host guard does not fire here"
         pipeline = _pipeline(_SOURCES[name]())
         columns = pipeline.device_columns()
         session = iter(_pipeline(_SOURCES[name]()))

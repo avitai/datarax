@@ -197,13 +197,21 @@ class TestOrderComposition:
     """
 
     @pytest.mark.parametrize("shuffle", [False, True], ids=["sequential", "shuffled"])
-    @pytest.mark.parametrize("drop_last", [False, True], ids=["crossing", "drop-last"])
-    @pytest.mark.parametrize(("n", "batch_size"), [(10, 4), (10, 5), (7, 3), (3, 8)])
+    @pytest.mark.parametrize(
+        ("drop_last", "n", "batch_size"),
+        [
+            pytest.param(False, 10, 4, id="crossing-10-4"),
+            pytest.param(False, 10, 5, id="crossing-10-5"),
+            pytest.param(False, 7, 3, id="crossing-7-3"),
+            pytest.param(False, 3, 8, id="crossing-3-8"),
+            pytest.param(True, 10, 4, id="drop-last-10-4"),
+            pytest.param(True, 10, 5, id="drop-last-10-5"),
+            pytest.param(True, 7, 3, id="drop-last-7-3"),
+        ],
+    )
     def test_each_row_is_its_epoch_s_record_at_its_position(
         self, shuffle: bool, drop_last: bool, n: int, batch_size: int
     ) -> None:
-        if drop_last and batch_size > n:
-            pytest.skip("drop_last refuses a batch larger than the source")
         served = list(
             _pipeline(n, shuffle=shuffle, batch_size=batch_size, drop_last=drop_last, num_epochs=3)
         )
