@@ -35,7 +35,7 @@ import time
 import weakref
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, cast, Literal, TypeVar
+from typing import Any, cast, Literal, Self, TypeVar
 
 
 logger = logging.getLogger(__name__)
@@ -96,19 +96,24 @@ class _PrefetchIterator(Iterator[T]):
                 continue
         return False
 
+    def _prepare_item(self, item: T) -> T:
+        """Transform a produced item before placing it on the prefetch queue."""
+        return item
+
     def _producer(self) -> None:
         try:
             for item in self._source_iterator:
                 if self._stop_event.is_set():
                     return
-                if not self._is_item_enqueued_with_stop_awareness(item):
+                prepared = self._prepare_item(item)
+                if not self._is_item_enqueued_with_stop_awareness(prepared):
                     return
         except Exception as exc:  # noqa: BLE001 - propagate arbitrary iterator errors
             self._is_item_enqueued_with_stop_awareness(_ErrorWrapper(exc))
         finally:
             self._is_item_enqueued_with_stop_awareness(_END)
 
-    def __iter__(self) -> _PrefetchIterator[T]:
+    def __iter__(self) -> Self:
         return self
 
     def __next__(self) -> T:
@@ -239,116 +244,22 @@ def create_prefetch_stream[T](
     raise ValueError("mode must be one of 'none', 'grain', 'flax', or 'thread'")
 
 
-class _DevicePutIterator(Iterator[T]):
+class _DevicePutIterator(_PrefetchIterator[T]):
     """Background thread that transfers CPU data to device via jax.device_put.
 
     Stage 2 of the two-stage prefetch pipeline. Consumes CPU-side data from
     a source iterator and asynchronously transfers to the default JAX device.
-    Uses the same sentinel/condition pattern as _PrefetchIterator.
     """
 
     def __init__(self, iterator: Iterator[T], buffer_size: int, device: object | None) -> None:
-        self._source_iterator = iterator
-        self._buffer: queue.Queue[object] = queue.Queue(maxsize=buffer_size)
         self._device = device
-        self._stop_event = threading.Event()
-        self._data_available = threading.Condition()
-        self._is_closed = False
-        self._thread = threading.Thread(target=self._producer, daemon=True)
-        _LIVE_ITERATORS.add(self)
-        self._thread.start()
+        super().__init__(iterator=iterator, buffer_size=buffer_size)
 
-    def _device_put(self, item: T) -> T:
+    def _prepare_item(self, item: T) -> T:
         """Transfer a single item to device. Handles dicts, arrays, and pytrees."""
         import jax
 
         return jax.device_put(item, self._device)
-
-    def _is_item_enqueued_with_stop_awareness(self, item: object) -> bool:
-        """Try to enqueue item while reacting quickly to close requests."""
-        while not self._stop_event.is_set():
-            try:
-                self._buffer.put(item, timeout=0.05)
-                with self._data_available:
-                    self._data_available.notify()
-                return True
-            except queue.Full:
-                continue
-        return False
-
-    def _producer(self) -> None:
-        try:
-            for item in self._source_iterator:
-                if self._stop_event.is_set():
-                    return
-                device_item = self._device_put(item)
-                if not self._is_item_enqueued_with_stop_awareness(device_item):
-                    return
-        except Exception as exc:  # noqa: BLE001 - propagate arbitrary iterator errors
-            self._is_item_enqueued_with_stop_awareness(_ErrorWrapper(exc))
-        finally:
-            self._is_item_enqueued_with_stop_awareness(_END)
-
-    def __iter__(self) -> _DevicePutIterator[T]:
-        return self
-
-    def __next__(self) -> T:
-        if self._is_closed:
-            raise StopIteration
-
-        while True:
-            try:
-                item = self._buffer.get_nowait()
-            except queue.Empty:
-                if self._is_closed:
-                    raise StopIteration from None
-                if not self._thread.is_alive():
-                    self.close()
-                    raise StopIteration from None
-                with self._data_available:
-                    if self._buffer.empty() and self._thread.is_alive():
-                        self._data_available.wait(timeout=0.1)
-                continue
-
-            if item is _END:
-                self.close()
-                raise StopIteration
-            if isinstance(item, _ErrorWrapper):
-                self.close()
-                raise item.exc
-            return cast(T, item)
-
-    def _drain_buffer(self) -> None:
-        while True:
-            try:
-                self._buffer.get_nowait()
-            except queue.Empty:
-                return
-
-    def close(self) -> None:
-        """Stop producer thread and release resources."""
-        if self._is_closed:
-            return
-        self._is_closed = True
-        self._stop_event.set()
-
-        close_source = getattr(self._source_iterator, "close", None)
-        if callable(close_source):
-            with contextlib.suppress(Exception):
-                close_source()
-
-        if self._thread.is_alive():
-            self._thread.join(timeout=0.2)
-            deadline = time.monotonic() + 0.3
-            while self._thread.is_alive() and time.monotonic() < deadline:
-                self._thread.join(timeout=0.01)
-
-        self._drain_buffer()
-        _LIVE_ITERATORS.discard(self)
-
-    def __del__(self) -> None:
-        with contextlib.suppress(Exception):
-            self.close()
 
 
 class DevicePrefetcher:
