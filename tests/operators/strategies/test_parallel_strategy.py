@@ -1,6 +1,8 @@
 """Unit tests for parallel strategy."""
 
+import jax
 import jax.numpy as jnp
+import pytest
 
 from datarax.core.element_batch import Element
 from datarax.operators.strategies.parallel import (
@@ -71,6 +73,29 @@ class TestWeightedParallelStrategy:
         # 1.0 * 2 + 0.1 * 20 = 4.0: static weights are a linear combination, not normalized.
         assert jnp.isclose(result_data["audio"]["signal"][0], 4.0)
         assert result_data["audio"]["rate"] == 16000
+
+    @pytest.mark.parametrize("dtype", [jnp.bfloat16, jnp.float64])
+    def test_weighted_parallel_mixed_dtype_strict_promotion(self, dtype: jnp.dtype) -> None:
+        """Dynamic weights promote cleanly against mixed-dtype fields under x64 + strict."""
+        with (
+            jax.enable_x64(True),
+            jax.numpy_dtype_promotion("strict"),
+            jax.debug_nans(True),
+            jax.debug_infs(True),
+        ):
+            weights = jnp.array([0.25, 0.75], dtype=jnp.float32)
+            strategy = WeightedParallelStrategy(weights=weights, mix_fields=("x",))
+            ops = [MultiplierMockOperator(2.0), MultiplierMockOperator(4.0)]
+
+            @jax.jit
+            def _run(x: jnp.ndarray) -> jnp.ndarray:
+                return strategy.apply(ops, Element({"x": x}), None).data["x"]
+
+            out = _run(jnp.array([1.0, 2.0], dtype=dtype))
+            expected_dtype = jnp.float64 if dtype == jnp.float64 else jnp.float32
+            assert out.dtype == expected_dtype
+            assert bool(jnp.all(jnp.isfinite(out)))
+            assert jnp.array_equal(out, jnp.array([3.5, 7.0], dtype=expected_dtype))
 
 
 class TestConditionalParallelStrategy:

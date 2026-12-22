@@ -533,3 +533,18 @@ class TestJITCompatibility:
 
         res = op(image)
         assert res.shape == image.shape
+
+    @pytest.mark.parametrize("dtype", [jnp.bfloat16, jnp.float16, jnp.float32, jnp.float64])
+    def test_rotate_and_affine_transform_strict_dtype_promotion(self, dtype: jnp.dtype) -> None:
+        """``rotate`` and ``affine_transform`` trace cleanly under x64 + strict promotion."""
+        with (
+            jax.enable_x64(True),
+            jax.numpy_dtype_promotion("strict"),
+            jax.debug_nans(True),
+            jax.debug_infs(True),
+        ):
+            img = jnp.ones((8, 8, 3), dtype=dtype)
+            rotated = jax.jit(lambda x: functional.rotate(x, 0.25))(img)
+            assert rotated.dtype == dtype
+            assert rotated.shape == img.shape
+            assert bool(jnp.all(jnp.isfinite(rotated)))

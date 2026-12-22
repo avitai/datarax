@@ -838,3 +838,47 @@ class TestStandardizeOperatorChannelAxisAndChunks:
 
         with pytest.raises(ValueError, match="not JAX tracers"):
             bad_chunk(jnp.ones((2, 3), dtype=jnp.float32))
+
+    def test_mixed_dtype_inputs_and_stats_under_strict_promotion(self) -> None:
+        """Mixed-dtype stats and inputs trace cleanly under x64 + strict dtype promotion."""
+        with (
+            jax.enable_x64(True),
+            jax.numpy_dtype_promotion("strict"),
+            jax.debug_nans(True),
+            jax.debug_infs(True),
+        ):
+            op_mixed = StandardizeOperator(
+                StandardizeOperatorConfig(),
+                mean=np.array([1.0, 2.0], dtype=np.float32),
+                std=np.array([2.0, 4.0], dtype=np.float64),
+            )
+            stats = op_mixed.get_statistics()
+            assert stats is not None
+            assert stats["mean"].dtype == jnp.float64
+            assert stats["std"].dtype == jnp.float64
+
+            op_f32 = StandardizeOperator(
+                StandardizeOperatorConfig(),
+                mean=np.array([1.0, 2.0], dtype=np.float32),
+                std=np.array([2.0, 4.0], dtype=np.float32),
+            )
+            for dtype, expected_out in (
+                (jnp.bfloat16, jnp.bfloat16),
+                (jnp.float64, jnp.float64),
+                (jnp.uint8, jnp.float32),
+            ):
+                x = jnp.array([[3, 6], [5, 10]], dtype=dtype)
+                spec = op_f32.output_spec(jax.ShapeDtypeStruct(x.shape, x.dtype))
+                assert spec.dtype == expected_out
+                z = jax.jit(op_f32.transform)(x)
+                assert z.dtype == expected_out
+                assert bool(jnp.all(jnp.isfinite(z)))
+                np.testing.assert_array_equal(
+                    np.asarray(z), np.array([[1.0, 1.0], [2.0, 2.0]], dtype=np.dtype(expected_out))
+                )
+                round_trip = jax.jit(op_f32.inverse_transform)(z)
+                assert round_trip.dtype == expected_out
+                np.testing.assert_array_equal(
+                    np.asarray(round_trip),
+                    np.array([[3.0, 6.0], [5.0, 10.0]], dtype=np.dtype(expected_out)),
+                )
