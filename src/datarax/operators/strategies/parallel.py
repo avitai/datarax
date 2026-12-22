@@ -6,9 +6,9 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
-from flax.nnx.nn.dtypes import promote_dtype
 from flax.typing import Dtype
 from jaxtyping import PyTree
+from substrax.math import promote_dtype
 
 from datarax.core.element_batch import Element
 from datarax.core.field_paths import get_field, set_field

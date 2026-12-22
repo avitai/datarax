@@ -24,6 +24,7 @@ from jax import core as jax_core
 from jax.typing import ArrayLike
 from jaxtyping import PyTree
 from numpy.typing import ArrayLike as NumpyArrayLike
+from substrax.math import promote_dtypes, working_float_dtype
 
 from datarax.core.config import OperatorConfig
 from datarax.core.element_batch import Element
@@ -109,7 +110,7 @@ def _validate_mean_std(
         raise ValueError(msg)
 
     resolved_dtype = (
-        jnp.promote_types(_storage_dtype(mean), _storage_dtype(std))
+        promote_dtypes(_storage_dtype(mean), _storage_dtype(std))
         if target_dtype is None
         else target_dtype
     )
@@ -890,7 +891,7 @@ class StandardizeOperator(OperatorModule):
         if jnp.issubdtype(in_dtype, jnp.inexact):
             return jnp.dtype(in_dtype)
         mean, std = self._stats_pair()
-        return jnp.result_type(in_dtype, mean.dtype, std.dtype, jnp.float32)
+        return working_float_dtype(in_dtype, mean.dtype, std.dtype)
 
     def _output_leaf_spec(self, leaf: jax.ShapeDtypeStruct) -> jax.ShapeDtypeStruct:
         """Validate ``leaf.shape`` against stored statistics and return its output spec."""
@@ -912,9 +913,9 @@ class StandardizeOperator(OperatorModule):
         reshape_to = self._broadcast_shape_for(tuple(arr.shape), tuple(mean.shape))
         is_inexact = jnp.issubdtype(arr.dtype, jnp.inexact)
         work_dtype = (
-            jnp.result_type(arr.dtype, mean.dtype, std.dtype)
+            promote_dtypes(arr.dtype, mean.dtype, std.dtype)
             if is_inexact
-            else jnp.result_type(arr.dtype, mean.dtype, std.dtype, jnp.float32)
+            else working_float_dtype(arr.dtype, mean.dtype, std.dtype)
         )
         arr_w = arr.astype(work_dtype)
         mean_w = jnp.asarray(mean, dtype=work_dtype)

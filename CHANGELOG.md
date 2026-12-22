@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated sibling dependency pins to `substrax>=0.1.51,<0.1.52` and `calibrax>=0.1.38,<0.1.39`.
+- Adopted `substrax.math` strict-promotion helpers (`promote_dtype`, `promote_dtypes`,
+  `working_float_dtype`) in `LoudnessOperator`, `WeightedParallelStrategy`,
+  `StandardizeOperator`, and `datarax.operators.modality.image.functional`
+  (`affine_transform` / `rotate`), with typed center scalars so all four paths trace cleanly
+  under `jax.enable_x64(True)`, `jax.numpy_dtype_promotion("strict")`, `jax.debug_nans(True)`,
+  and `jax.debug_infs(True)`.
+
 ## [0.1.25] - 2026-12-21
 
 ### Changed

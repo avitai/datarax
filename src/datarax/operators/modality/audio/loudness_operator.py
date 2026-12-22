@@ -17,8 +17,8 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 from flax import nnx
-from flax.nnx.nn.dtypes import promote_dtype
 from flax.typing import Dtype
+from substrax.math import promote_dtype
 
 from datarax.core.config import OperatorConfig
 from datarax.core.element_batch import Element

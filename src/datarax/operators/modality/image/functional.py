@@ -10,6 +10,7 @@ import logging
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
+from substrax.math import working_float_dtype
 
 
 logger = logging.getLogger(__name__)
@@ -807,9 +808,10 @@ def affine_transform(
     # Geometry and accumulation in at least float32 (bfloat16 coordinates would misplace pixels),
     # float64 for a float64 image; the matrix joins it, so a float64 matrix cannot promote a
     # float32 image.
-    geometry = jnp.promote_types(image.dtype, jnp.float32)
+    geometry = working_float_dtype(image.dtype)
     linear_and_translation = jnp.asarray(matrix, geometry)
-    center_y, center_x = (h - 1) / 2.0, (w - 1) / 2.0
+    center_y = jnp.asarray((h - 1) / 2.0, dtype=geometry)
+    center_x = jnp.asarray((w - 1) / 2.0, dtype=geometry)
     rows, columns = jnp.meshgrid(
         jnp.arange(h, dtype=geometry) - center_y,
         jnp.arange(w, dtype=geometry) - center_x,
@@ -861,7 +863,7 @@ def rotate(
     Returns:
         Rotated image with same shape as input.
     """
-    geometry = jnp.promote_types(image.dtype, jnp.float32)
+    geometry = working_float_dtype(image.dtype)
     angle = jnp.asarray(angle_rad, geometry)
     cos_angle, sin_angle = jnp.cos(angle), jnp.sin(angle)
     zero = jnp.zeros((), geometry)

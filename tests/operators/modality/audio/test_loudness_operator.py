@@ -15,6 +15,7 @@ Test categories:
 6. Learnable parameters and gradient flow
 """
 
+import jax
 import jax.numpy as jnp
 import librosa
 import numpy as np
@@ -385,3 +386,25 @@ def test_loudness_matches_the_published_method(name: str, n_fft: int) -> None:
     bound = 4.343 * (n_fft // 2 + 1) * float(np.finfo(np.float32).eps)
     assert out["loudness"].shape == expected.shape
     np.testing.assert_allclose(np.asarray(out["loudness"]), expected, rtol=0, atol=bound)
+
+
+@pytest.mark.parametrize("dtype", [jnp.bfloat16, jnp.float32, jnp.float64])
+def test_loudness_operator_strict_dtype_promotion(dtype: jnp.dtype) -> None:
+    """``LoudnessOperator`` traces mixed-dtype audio cleanly under x64 + strict promotion."""
+    with (
+        jax.enable_x64(True),
+        jax.numpy_dtype_promotion("strict"),
+        jax.debug_nans(True),
+        jax.debug_infs(True),
+    ):
+        operator = LoudnessOperator(LoudnessConfig(n_fft=128), rngs=nnx.Rngs(0))
+        audio = jnp.linspace(-0.5, 0.5, 512, dtype=dtype)
+
+        @nnx.jit
+        def _run(op: LoudnessOperator, x: jnp.ndarray) -> jnp.ndarray:
+            return op.apply(Element({"audio": x})).data["loudness"]
+
+        out = _run(operator, audio)
+        expected_dtype = jnp.float64 if dtype == jnp.float64 else jnp.float32
+        assert out.dtype == expected_dtype
+        assert bool(jnp.all(jnp.isfinite(out)))
