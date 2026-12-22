@@ -21,6 +21,7 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 from jaxtyping import PyTree
+from substrax.math import as_bool_mask
 
 from datarax.core.config import SamplerConfig
 from datarax.core.sampler import SamplerModule
@@ -262,7 +263,7 @@ class BufferSampler(SamplerModule[PyTree]):
         positions in the chunk (all-True post-warmup; pre-warmup is the
         passthrough of the input mask).
         """
-        mask_scalar = jnp.all(jnp.asarray(mask, dtype=jnp.bool_))
+        mask_scalar = jnp.all(as_bool_mask(mask))
         one = jnp.array(1, dtype=jnp.int32)
         zero = jnp.array(0, dtype=jnp.int32)
         increment = jnp.where(mask_scalar, one, zero)

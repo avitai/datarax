@@ -559,3 +559,28 @@ class TestMissingValues:
         assert depth_of(placed).present.sharding == rows
         assert depth_of(placed).value.sharding == rows
         np.testing.assert_array_equal(depth_of(placed).present, depth_of(batch).present)
+
+
+def test_mask_and_compact_treat_nan_float_masks_as_false_under_jit_and_strict_mode() -> None:
+    """Float keep masks with NaN must pad those rows rather than keeping them."""
+    batch = device_batch(size=4)
+    keep = jnp.array([1.0, jnp.nan, 0.0, 2.0], dtype=jnp.float32)
+
+    with (
+        jax.debug_nans(True),
+        jax.debug_infs(True),
+        jax.numpy_dtype_promotion("strict"),
+    ):
+        masked = jax.jit(batch_ops.mask)(batch, keep)
+        compacted, count = jax.jit(batch_ops.compact)(batch, keep)
+
+    np.testing.assert_array_equal(
+        np.asarray(masked.states[WEIGHT]), np.array([1.0, 0.0, 0.0, 1.0], dtype=np.float32)
+    )
+    assert bool(np.all(np.asarray(masked.indices[1]) == PADDING_INDEX))
+    assert bool(np.all(np.asarray(masked.indices[2]) == PADDING_INDEX))
+    assert int(count) == 2
+    assert rows_of(compacted)[:2] == [0, 3]
+    np.testing.assert_array_equal(
+        np.asarray(compacted.states[WEIGHT]), np.array([1.0, 1.0, 0.0, 0.0], dtype=np.float32)
+    )

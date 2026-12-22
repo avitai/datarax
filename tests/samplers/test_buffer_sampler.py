@@ -174,3 +174,34 @@ def test_a_missing_capable_field_is_buffered_with_its_presence() -> None:
     np.testing.assert_array_equal(field.value, [[3.0, 3.0]])
     np.testing.assert_array_equal(field.present, [True])
     np.testing.assert_array_equal(sampler.buffer.get_value()["depth"].present, [True, False])
+
+
+def test_buffer_nan_float_mask_is_treated_as_false_under_jit_and_strict_mode() -> None:
+    """Float masks containing NaN must drop the record instead of evaluating truthy."""
+    config = BufferSamplerConfig(
+        capacity=4, prefill=4, sample_size=1, read_mode="sequential", write_mode="fifo"
+    )
+    sampler = BufferSampler(config, element_spec=_scalar_spec(), rngs=nnx.Rngs(0))
+
+    @nnx.jit
+    def step(buf: BufferSampler, record: dict, mask: jax.Array):
+        return buf.next(record, mask=mask)
+
+    valid_input = jnp.array(1.0, dtype=jnp.float32)
+    nan_input = jnp.array(jnp.nan, dtype=jnp.float32)
+    zero_input = jnp.array(0.0, dtype=jnp.float32)
+
+    with (
+        jax.debug_nans(True),
+        jax.debug_infs(True),
+        jax.numpy_dtype_promotion("strict"),
+    ):
+        _, valid_mask = step(sampler, _scalar(1.0), valid_input)
+        _, nan_mask = step(sampler, _scalar(2.0), nan_input)
+        _, zero_mask = step(sampler, _scalar(3.0), zero_input)
+
+    assert bool(valid_mask[0]) is True
+    assert bool(nan_mask[0]) is False
+    assert bool(zero_mask[0]) is False
+    assert int(sampler.count[...]) == 1
+    assert int(sampler.seen[...]) == 1
