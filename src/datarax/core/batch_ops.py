@@ -21,6 +21,7 @@ import numpy as np
 from jax.sharding import Sharding
 from jax.typing import ArrayLike
 from jaxtyping import PyTree
+from substrax.math import as_bool_mask
 
 from datarax.core.element_batch import ArrayValue, Batch, Element, PADDING_INDEX
 from datarax.core.index_words import MAX_RECORDS, WORD_BITS
@@ -327,7 +328,7 @@ def mask(batch: Batch, keep: ArrayLike) -> Batch:
     Returns:
         The masked batch.
     """
-    keep = jnp.asarray(keep, bool) & ~_is_padding(batch.indices)
+    keep = as_bool_mask(keep) & ~_is_padding(batch.indices)
     weights = _weights(batch)
     return batch.replace(
         states={**batch.states, WEIGHT: jnp.where(keep, weights, jnp.zeros_like(weights))},
@@ -345,7 +346,7 @@ def compact(batch: Batch, keep: ArrayLike) -> tuple[Batch, jax.Array]:
     Returns:
         The compacted batch and the number of kept rows, a traced int32 scalar.
     """
-    keep = jnp.asarray(keep, bool) & ~_is_padding(batch.indices)
+    keep = as_bool_mask(keep) & ~_is_padding(batch.indices)
     count = jnp.sum(keep, dtype=jnp.int32)
     order = jnp.nonzero(keep, size=batch.batch_size, fill_value=0)[0]
     taken = _map_rows(batch, lambda x: jnp.take(x, order, axis=0))
