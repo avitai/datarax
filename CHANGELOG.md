@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-21
+
+### Changed
+
+- Updated sibling dependency pins to `substrax>=0.1.50,<0.1.51` and `calibrax>=0.1.37,<0.1.38`,
+  and upgraded locked `docutils` `0.22.4 -> 0.23.1` (`CVE-2026-144963`, `CVE-2026-144966`).
+
 ### Fixed
 
 - `tests/benchmarks/test_p5_checkpoint_speed.py`: align the raw Orbax comparison baseline with
