@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-22
+
+### Changed
+
+- Updated sibling dependency pins to `substrax>=0.1.53,<0.1.54` and `calibrax>=0.1.39,<0.1.40`
+  (including `calibrax[wandb]`).
+- `datarax.core.batch_ops` and `datarax.samplers.buffer_sampler`: negative numeric mask
+  entries now evaluate to `False` via `substrax.math.as_bool_mask`.
+- `datarax.control.prefetcher`: extracted shared producer-queue worker/lifecycle machinery
+  between `Prefetcher` and `DevicePrefetcher`.
+- `pyproject.toml` and `tests/`: enabled `xfail_strict = true`, marked GPU-only transfer-guard
+  tests, and removed stale optional-dependency skips.
+
+### Fixed
+
+- `datarax.core.batch_ops` and `datarax.samplers.buffer_sampler`: replaced raw boolean mask
+  casts with `substrax.math.as_bool_mask` so `NaN` mask entries evaluate to `False` instead
+  of `True`.
+- `datarax.operators.modality.audio.crepe_model`: disabled the fast-variance formula in
+  `nnx.BatchNorm` (`use_fast_variance=False`) to prevent `float32` variance cancellation.
+
 ## [0.1.26] - 2026-12-22
 
 ### Changed
