@@ -193,9 +193,10 @@ class TestCrepeTrainEval:
             )
 
         assert jnp.all(jnp.isfinite(out))
-        # Chan, Golub & LeVeque (1983, Table 1): two-pass relative variance error is
-        # bounded by n*u + (n*u)**2 * kappa**2, where kappa**2 = 1 + mean**2 / var;
-        # the square root halves first-order relative sensitivity on std(out).
+        # Chan, Golub & LeVeque (1983, Table 1, doi:10.1080/00031305.1983.10483115):
+        # two-pass relative variance error is bounded by n*u + (n*u)**2 * kappa**2,
+        # where kappa**2 = 1 + mean**2 / var; the square root halves first-order
+        # relative sensitivity on std(out).
         x64 = np.asarray(shifted, dtype=np.float64)
         n = x64.shape[0] * x64.shape[1]
         u = float(np.finfo(np.float32).eps) / 2.0
@@ -205,6 +206,43 @@ class TestCrepeTrainEval:
         bound = 0.5 * (n * u + (n * u) ** 2 * kappa2)
         std = np.asarray(jnp.std(out, axis=(0, 1)), dtype=np.float64)
         assert np.all(np.abs(std - exact) <= bound * exact)
+
+        # Input gradient under float32 vs float64 reference (fine-tuning backward path):
+        # centering values near 1e4 with unit spread has condition number
+        # kappa = ||x||_2 / ||x - mean(x)||_2 (~1e4); two-pass meets LAPACK < 30 * kappa * u.
+        from substrax.testing.accuracy import assert_forward_error
+
+        cotangent = jax.random.normal(jax.random.key(19), shifted.shape, dtype=jnp.float32)
+
+        def bn_loss(layer: nnx.BatchNorm, x: jax.Array, w: jax.Array) -> jax.Array:
+            return jnp.sum(layer(x, use_running_average=False) * w)
+
+        grad_f32 = nnx.jit(nnx.grad(bn_loss, argnums=1))(bn0, shifted, cotangent)
+        with jax.enable_x64(True):
+            bn0_f64 = nnx.BatchNorm(
+                num_features=bn0.num_features,
+                epsilon=bn0.epsilon,
+                use_fast_variance=False,
+                dtype=jnp.float64,
+                param_dtype=jnp.float64,
+                rngs=nnx.Rngs(0),
+            )
+            bn0_f64.mean = nnx.BatchStat(jnp.zeros((bn0.num_features,), dtype=jnp.float64))
+            bn0_f64.var = nnx.BatchStat(jnp.ones((bn0.num_features,), dtype=jnp.float64))
+            grad_f64 = nnx.jit(nnx.grad(bn_loss, argnums=1))(
+                bn0_f64,
+                jnp.asarray(x64, dtype=jnp.float64),
+                jnp.asarray(np.asarray(cotangent, dtype=np.float64), dtype=jnp.float64),
+            )
+        centered64 = x64 - x64.mean(axis=(0, 1), keepdims=True)
+        kappa = float(np.linalg.norm(x64) / np.linalg.norm(centered64))
+        assert_forward_error(
+            grad_f32,
+            grad_f64,
+            condition=kappa,
+            what="CREPE BatchNorm input gradient",
+        )
+
         assert full_out.shape == (2, 360)
         assert jnp.all(jnp.isfinite(full_out))
 

@@ -584,3 +584,63 @@ def test_mask_and_compact_treat_nan_float_masks_as_false_under_jit_and_strict_mo
     np.testing.assert_array_equal(
         np.asarray(compacted.states[WEIGHT]), np.array([1.0, 1.0, 0.0, 0.0], dtype=np.float32)
     )
+
+
+def test_mask_and_compact_float_masks_under_vmap_scan_and_grad() -> None:
+    """Float keep masks with NaN/inf/negative values compose with vmap, scan, and grad."""
+    batches = batch_ops.stack([device_batch(size=8, offset=0), device_batch(size=8, offset=8)])
+    keeps = jnp.array(
+        [
+            [1.0, jnp.nan, -1.0, 1e-30, 0.0, 0.5, 2.0, -jnp.inf],
+            [jnp.inf, 0.0, jnp.nan, 3.0, -0.5, 1.0, jnp.nan, 0.25],
+        ],
+        dtype=jnp.float32,
+    )
+    expected_kept = np.array(
+        [
+            [True, False, False, True, False, True, True, False],
+            [True, False, False, True, False, True, False, True],
+        ]
+    )
+
+    vmapped_masked = jax.jit(jax.vmap(batch_ops.mask))(batches, keeps)
+    vmapped_compacted, vmapped_counts = jax.jit(jax.vmap(batch_ops.compact))(batches, keeps)
+    np.testing.assert_array_equal(
+        np.asarray(vmapped_masked.states[WEIGHT]), expected_kept.astype(np.float32)
+    )
+    np.testing.assert_array_equal(np.asarray(vmapped_counts), np.array([4, 4], dtype=np.int32))
+    np.testing.assert_array_equal(
+        np.asarray(vmapped_compacted.data["x"][0, :4, 0]), np.array([0, 3, 5, 6], dtype=np.float32)
+    )
+
+    def scan_step(carry: jax.Array, pair: tuple[Batch, jax.Array]) -> tuple[jax.Array, jax.Array]:
+        batch_i, keep_i = pair
+        _, count_i = batch_ops.compact(batch_i, keep_i)
+        return carry + count_i, count_i
+
+    total_kept, per_step = jax.lax.scan(scan_step, jnp.int32(0), (batches, keeps))
+    assert int(total_kept) == 8
+    np.testing.assert_array_equal(np.asarray(per_step), np.array([4, 4], dtype=np.int32))
+
+    single_batch = device_batch(size=8)
+    single_keep = keeps[0]
+
+    def mask_loss(weights: jax.Array) -> jax.Array:
+        weighted = single_batch.replace(states={**single_batch.states, WEIGHT: weights})
+        return jnp.sum(batch_ops.mask(weighted, single_keep).states[WEIGHT])
+
+    grad_mask = jax.grad(mask_loss)(jnp.ones(8, dtype=jnp.float32))
+    np.testing.assert_array_equal(np.asarray(grad_mask), expected_kept[0].astype(np.float32))
+
+    pos_weights = jnp.arange(1, 9, dtype=jnp.float32)
+
+    def compact_loss(x: jax.Array) -> jax.Array:
+        b = single_batch.replace(data={**single_batch.data, "x": x})
+        compacted, _ = batch_ops.compact(b, single_keep)
+        return jnp.sum(compacted.data["x"][:, 0] * pos_weights * compacted.states[WEIGHT])
+
+    grad_compact = jax.grad(compact_loss)(single_batch.data["x"])[:, 0]
+    np.testing.assert_array_equal(
+        np.asarray(grad_compact),
+        np.array([1.0, 0.0, 0.0, 2.0, 0.0, 3.0, 4.0, 0.0], dtype=np.float32),
+    )
