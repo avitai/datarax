@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from flax import nnx
+from substrax.testing.accuracy import assert_forward_error
 
 from datarax.operators.modality.audio.crepe_model import (
     cents_mapping,
@@ -193,25 +194,24 @@ class TestCrepeTrainEval:
             )
 
         assert jnp.all(jnp.isfinite(out))
-        # Chan, Golub & LeVeque (1983, Table 1, doi:10.1080/00031305.1983.10483115):
-        # two-pass relative variance error is bounded by n*u + (n*u)**2 * kappa**2,
-        # where kappa**2 = 1 + mean**2 / var; the square root halves first-order
-        # relative sensitivity on std(out).
+        # Chan, Golub & LeVeque (1983, doi:10.1080/00031305.1983.10483115; Yale CS
+        # TR #222, Table 2.1 row 3): dominant-term two-pass variance error estimate
+        # (small constant factors suppressed, conservative over tree-reduced pairwise
+        # summation) is n*u + (n*u)**2 * kappa**2 with kappa**2 = 1 + mean**2 / var;
+        # the square root halves first-order relative sensitivity on std(out).
         x64 = np.asarray(shifted, dtype=np.float64)
         n = x64.shape[0] * x64.shape[1]
         u = float(np.finfo(np.float32).eps) / 2.0
         var = x64.var(axis=(0, 1))
         kappa2 = 1.0 + x64.mean(axis=(0, 1)) ** 2 / var
         exact = np.sqrt(var / (var + bn0.epsilon))
-        bound = 0.5 * (n * u + (n * u) ** 2 * kappa2)
+        estimate = 0.5 * (n * u + (n * u) ** 2 * kappa2)
         std = np.asarray(jnp.std(out, axis=(0, 1)), dtype=np.float64)
-        assert np.all(np.abs(std - exact) <= bound * exact)
+        assert np.all(np.abs(std - exact) <= estimate * exact)
 
         # Input gradient under float32 vs float64 reference (fine-tuning backward path):
         # centering values near 1e4 with unit spread has condition number
         # kappa = ||x||_2 / ||x - mean(x)||_2 (~1e4); two-pass meets LAPACK < 30 * kappa * u.
-        from substrax.testing.accuracy import assert_forward_error
-
         cotangent = jax.random.normal(jax.random.key(19), shifted.shape, dtype=jnp.float32)
 
         def bn_loss(layer: nnx.BatchNorm, x: jax.Array, w: jax.Array) -> jax.Array:
