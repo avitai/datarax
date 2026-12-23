@@ -1,10 +1,10 @@
+# pyright: reportUnnecessaryTypeIgnoreComment=true
 """ImageNet ArrayRecord I/O scaling benchmark.
 
 Uses TimingCollector for measurement (replaces AdvancedProfiler).
 """
 
 from pathlib import Path
-from typing import Any, cast
 
 import grain
 import pytest
@@ -31,12 +31,15 @@ class TestRealIO:
         results = {}
 
         for workers in [0, 4, 8, 16]:
-            records = cast(Any, grain.sources.ArrayRecordDataSource([str(p) for p in shards]))
+            records = grain.sources.ArrayRecordDataSource([str(p) for p in shards])
 
+            # Upstream grain RandomAccessDataSource.__getitem__(self, index: int) omits
+            # positional-only `/` while ArrayRecordDataSource names the arg `record_key`
+            # (tracked in avitai/datarax#151).
             loader = grain.DataLoader(
-                data_source=records,
+                data_source=records,  # pyright: ignore[reportArgumentType]
                 sampler=grain.samplers.SequentialSampler(
-                    num_records=len(records),
+                    num_records=len(records),  # pyright: ignore[reportArgumentType]
                     shard_options=grain.sharding.ShardOptions(
                         shard_index=0, shard_count=1, drop_remainder=True
                     ),

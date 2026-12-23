@@ -37,6 +37,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, cast, Literal, Self, TypeVar
 
+import grain
+import jax
+from flax import jax_utils
+
 
 logger = logging.getLogger(__name__)
 
@@ -224,8 +228,6 @@ def create_prefetch_stream[T](
     if mode == "none":
         return iterator
     if mode == "grain":
-        import grain
-
         return grain.experimental.device_put(
             cast(Any, iterator),
             device,
@@ -233,8 +235,6 @@ def create_prefetch_stream[T](
             device_buffer_size=size,
         )
     if mode == "flax":
-        from flax import jax_utils
-
         devices = [device] if device is not None else None
         return jax_utils.prefetch_to_device(iterator, size=size, devices=devices)
     if mode == "thread":
@@ -257,8 +257,6 @@ class _DevicePutIterator(_PrefetchIterator[T]):
 
     def _prepare_item(self, item: T) -> T:
         """Transfer a single item to device. Handles dicts, arrays, and pytrees."""
-        import jax
-
         return jax.device_put(item, self._device)
 
 

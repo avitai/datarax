@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import jax
 import numpy as np
 
 from benchmarks.adapters.base import ScenarioConfig
@@ -32,7 +33,7 @@ from benchmarks.adapters.base import ScenarioConfig
 # Inside JIT, use jax.tree.map(normalize_uint8, pytree) instead.
 
 
-def normalize_uint8[T: Any](arr: T) -> T:
+def normalize_uint8[T: (np.ndarray, jax.Array)](arr: T) -> T:
     """Normalize uint8 array to [0, 1] float32. Non-uint8 arrays pass through.
 
     Safe inside ``jax.jit``: ``.dtype`` is static and ``.astype()`` traces.
@@ -42,7 +43,7 @@ def normalize_uint8[T: Any](arr: T) -> T:
     return arr
 
 
-def cast_to_float32[T: Any](arr: T) -> T:
+def cast_to_float32[T: (np.ndarray, jax.Array)](arr: T) -> T:
     """Cast array to float32.
 
     Safe inside ``jax.jit``: ``.astype()`` traces on JAX arrays.
