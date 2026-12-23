@@ -193,7 +193,18 @@ class TestCrepeTrainEval:
             )
 
         assert jnp.all(jnp.isfinite(out))
-        assert float(jnp.max(jnp.abs(jnp.std(out, axis=(0, 1)) - 1.0))) < 1e-2
+        # Chan, Golub & LeVeque (1983, Table 1): two-pass relative variance error is
+        # bounded by n*u + (n*u)**2 * kappa**2, where kappa**2 = 1 + mean**2 / var;
+        # the square root halves first-order relative sensitivity on std(out).
+        x64 = np.asarray(shifted, dtype=np.float64)
+        n = x64.shape[0] * x64.shape[1]
+        u = float(np.finfo(np.float32).eps) / 2.0
+        var = x64.var(axis=(0, 1))
+        kappa2 = 1.0 + x64.mean(axis=(0, 1)) ** 2 / var
+        exact = np.sqrt(var / (var + bn0.epsilon))
+        bound = 0.5 * (n * u + (n * u) ** 2 * kappa2)
+        std = np.asarray(jnp.std(out, axis=(0, 1)), dtype=np.float64)
+        assert np.all(np.abs(std - exact) <= bound * exact)
         assert full_out.shape == (2, 360)
         assert jnp.all(jnp.isfinite(full_out))
 
