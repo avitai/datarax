@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated sibling dependency pins to `substrax>=0.1.54,<0.1.55` and `calibrax>=0.1.40,<0.1.41`
+  (including `substrax[notebooks,testing]` and `calibrax[wandb]`).
+
 ## [0.1.27] - 2026-12-22
 
 ### Changed
