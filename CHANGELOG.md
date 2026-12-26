@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated sibling dependency pins to `substrax>=0.1.55,<0.1.56` and `calibrax>=0.1.41,<0.1.42`
+  (including `substrax[notebooks,testing]` and `calibrax[wandb]`).
+
 ### Breaking
 
 - `datarax.core`, `datarax.batching`, `datarax.checkpoint`, `datarax.control`,
