@@ -38,6 +38,7 @@ from array_record.python.array_record_data_source import ArrayRecordDataSource
 from flax import nnx
 from jax.experimental import io_callback
 from jax.typing import ArrayLike
+from substrax.validation import validate_non_negative_int
 
 from datarax.core.block_order import BlockOrder, buffer_bytes
 from datarax.core.config import StructuralConfig
@@ -88,8 +89,7 @@ class DiskColumn:
                 f"a column's name is its field's path, levels joined by {LEVEL!r}; "
                 f"{self.name!r} has an empty level"
             )
-        if self.offset < 0:
-            raise ValueError(f"column {self.name!r}: offset is at least 0; got {self.offset}")
+        object.__setattr__(self, "offset", validate_non_negative_int(self.offset, "offset"))
         if not self.shape:
             raise ValueError(f"column {self.name!r} has no record axis: its shape is ()")
         if np.dtype(self.dtype).kind not in JAX_ARRAY_KINDS:

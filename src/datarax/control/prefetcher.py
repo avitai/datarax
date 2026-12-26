@@ -40,6 +40,7 @@ from typing import Any, cast, Literal, Self, TypeVar
 import grain
 import jax
 from flax import jax_utils
+from substrax.validation import validate_positive_int
 
 
 logger = logging.getLogger(__name__)
@@ -222,8 +223,7 @@ def create_prefetch_stream[T](
     and ``thread`` mode keeps Datarax's closeable thread wrapper for custom
     iterator lifecycle behavior.
     """
-    if size < 1:
-        raise ValueError(f"size must be >= 1, got {size}")
+    size = validate_positive_int(size, "size")
 
     if mode == "none":
         return iterator

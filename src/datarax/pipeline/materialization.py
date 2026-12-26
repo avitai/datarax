@@ -35,6 +35,7 @@ from typing import Any, cast
 
 import grain
 import numpy as np
+from substrax.validation import validate_positive_int
 
 from datarax.core.data_source import (
     DataSourceModule,
@@ -130,8 +131,7 @@ def materialize(  # noqa: DOC503 - begin_copy raises the OSError
         OSError: If the copy's files cannot be reserved (a full disk).
     """
     _refuse_unbuildable(source)
-    if unit_records < 1:
-        raise ValueError(f"unit_records is at least 1; got {unit_records}")
+    unit_records = validate_positive_int(unit_records, "unit_records")
     if directory is None:
         return _into_memory(source, host_resources, unit_records)
     if not isinstance(source, SourceIdentified):

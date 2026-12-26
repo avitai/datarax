@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from flax import nnx
+from substrax.validation import validate_non_negative_int
 
 from datarax.core.config import SamplerConfig
 from datarax.core.index_shuffle import index_shuffle
@@ -30,8 +31,11 @@ class ShuffleSamplerConfig(SamplerConfig):
         object.__setattr__(self, "stochastic", False)
         object.__setattr__(self, "stream_name", None)
         super().__post_init__()
-        if self.dataset_size < 0:
-            raise ValueError(f"dataset_size must be non-negative, got {self.dataset_size}")
+        object.__setattr__(
+            self,
+            "dataset_size",
+            validate_non_negative_int(self.dataset_size, "dataset_size"),
+        )
         validate_seed(self.seed)
 
 

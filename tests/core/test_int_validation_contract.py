@@ -13,19 +13,27 @@ from flax import nnx
 
 from datarax.batching.default_batcher import DefaultBatcher, DefaultBatcherConfig
 from datarax.checkpoint.iterators import IteratorCheckpoint
+from datarax.control.prefetcher import create_prefetch_stream
 from datarax.core.batcher import BatcherModule
-from datarax.core.config import StructuralConfig
+from datarax.core.config import SamplerConfig, StructuralConfig
 from datarax.core.element_batch import Element
+from datarax.core.host_resources import HostResources
+from datarax.core.sampler import SamplerModule
 from datarax.core.spec import batched_spec
 from datarax.core.temporal import TimeSeriesSpec
 from datarax.operators.modality.image.patch_dropout_operator import PatchDropoutOperatorConfig
 from datarax.pipeline.epochs import EpochPlan
+from datarax.pipeline.host_stage import HostStage
+from datarax.pipeline.materialization import materialize
 from datarax.samplers._validation import validate_sampler_bounds
 from datarax.samplers.buffer_sampler import BufferSamplerConfig
+from datarax.samplers.shuffle_sampler import ShuffleSamplerConfig
 from datarax.samplers.sliding_window_sampler import SlidingWindowSamplerConfig
 from datarax.samplers.temporal_split import temporal_split
 from datarax.sources._config_base import StreamingSourceConfigBase
+from datarax.sources.memory_source import MemorySource, MemorySourceConfig
 from datarax.sources.stream_iterator import StreamBatches, StreamChunk
+from datarax.sources.streaming_disk_source import DiskColumn
 from datarax.utils.multirate import multirate_align
 
 
@@ -254,3 +262,110 @@ def test_multirate_align_uses_shared_positive_int_validator() -> None:
         multirate_align({"a": np.array([1.0])}, {"a": True})
     with pytest.raises(ValueError, match="rate_factors\\['a'\\] must be a positive integer >= 1"):
         multirate_align({"a": np.array([1.0])}, {"a": 0})
+
+
+class _StubSampler(SamplerModule[int]):
+    def _sample_impl(self, n: int) -> list[int]:
+        return list(range(n))
+
+
+def test_create_prefetch_stream_uses_shared_positive_int_validator() -> None:
+    items = list(create_prefetch_stream(iter([1, 2]), mode="none", size=jnp.int32(2)))  # type: ignore[arg-type]
+    assert items == [1, 2]
+    with pytest.raises(TypeError, match="size must be an integer, not bool"):
+        create_prefetch_stream(iter([1]), mode="none", size=True)
+    with pytest.raises(TypeError, match="size must be an integer"):
+        create_prefetch_stream(iter([1]), mode="none", size=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="size must be a positive integer >= 1"):
+        create_prefetch_stream(iter([1]), mode="none", size=0)
+
+
+def test_host_resources_uses_shared_int_validators() -> None:
+    res = HostResources(
+        ram_budget_bytes=np.int64(1024),  # type: ignore[arg-type]
+        max_workers=jnp.int32(1),  # type: ignore[arg-type]
+        worker_bytes=jnp.int32(0),  # type: ignore[arg-type]
+        shm_budget_bytes=np.int64(256),  # type: ignore[arg-type]
+    )
+    assert res.ram_budget_bytes == 1024 and type(res.ram_budget_bytes) is int
+    assert res.max_workers == 1 and type(res.max_workers) is int
+    assert res.worker_bytes == 0 and type(res.worker_bytes) is int
+    assert res.shm_budget_bytes == 256 and type(res.shm_budget_bytes) is int
+    with pytest.raises(TypeError, match="ram_budget_bytes must be an integer, not bool"):
+        HostResources(ram_budget_bytes=True, max_workers=1)
+    with pytest.raises(TypeError, match="max_workers must be an integer, not bool"):
+        HostResources(ram_budget_bytes=1024, max_workers=True)
+    with pytest.raises(TypeError, match="worker_bytes must be an integer, not bool"):
+        HostResources(ram_budget_bytes=1024, max_workers=1, worker_bytes=False)
+    with pytest.raises(TypeError, match="shm_budget_bytes must be an integer, not bool"):
+        HostResources(ram_budget_bytes=1024, max_workers=1, shm_budget_bytes=True)
+    with pytest.raises(ValueError, match="ram_budget_bytes must be a positive integer >= 1"):
+        HostResources(ram_budget_bytes=0, max_workers=1)
+    with pytest.raises(ValueError, match="max_workers must be a positive integer >= 1"):
+        HostResources(ram_budget_bytes=1024, max_workers=0)
+
+
+def test_host_stage_chunk_uses_shared_positive_int_validator() -> None:
+    stage = HostStage(end_epoch=None)
+    with pytest.raises(TypeError, match="chunk must be an integer, not bool"):
+        stage.batches(object(), chunk=True, max_chunk_bytes=None, with_provenance=False)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="chunk must be an integer"):
+        stage.batches(object(), chunk=1.5, max_chunk_bytes=None, with_provenance=False)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="chunk must be a positive integer >= 1"):
+        stage.batches(object(), chunk=0, max_chunk_bytes=None, with_provenance=False)  # type: ignore[arg-type]
+
+
+def test_materialize_unit_records_uses_shared_positive_int_validator() -> None:
+    src = MemorySource(MemorySourceConfig(), data={"x": np.arange(4, dtype=np.float32)})
+    mat = materialize(src, unit_records=jnp.int32(2))  # type: ignore[arg-type]
+    assert len(mat) == 4
+    with pytest.raises(TypeError, match="unit_records must be an integer, not bool"):
+        materialize(src, unit_records=True)
+    with pytest.raises(TypeError, match="unit_records must be an integer"):
+        materialize(src, unit_records=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="unit_records must be a positive integer >= 1"):
+        materialize(src, unit_records=0)
+
+
+def test_shuffle_sampler_config_dataset_size_uses_shared_non_negative_int_validator() -> None:
+    cfg = ShuffleSamplerConfig(dataset_size=jnp.int32(10))  # type: ignore[arg-type]
+    assert cfg.dataset_size == 10 and type(cfg.dataset_size) is int
+    with pytest.raises(TypeError, match="dataset_size must be an integer, not bool"):
+        ShuffleSamplerConfig(dataset_size=True)
+    with pytest.raises(TypeError, match="dataset_size must be an integer"):
+        ShuffleSamplerConfig(dataset_size=2.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="dataset_size must be a non-negative integer >= 0"):
+        ShuffleSamplerConfig(dataset_size=-1)
+
+
+def test_memory_source_config_num_workers_uses_shared_positive_int_validator() -> None:
+    cfg = MemorySourceConfig(num_workers=np.int64(2), shard_id=0)  # type: ignore[arg-type]
+    assert cfg.num_workers == 2 and type(cfg.num_workers) is int
+    with pytest.raises(TypeError, match="num_workers must be an integer, not bool"):
+        MemorySourceConfig(num_workers=True)
+    with pytest.raises(TypeError, match="num_workers must be an integer"):
+        MemorySourceConfig(num_workers=2.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="num_workers must be a positive integer >= 1"):
+        MemorySourceConfig(num_workers=0)
+
+
+def test_disk_column_offset_uses_shared_non_negative_int_validator() -> None:
+    col = DiskColumn(name="x", file="x.npy", offset=jnp.int32(0), dtype="float32", shape=(4,))  # type: ignore[arg-type]
+    assert col.offset == 0 and type(col.offset) is int
+    with pytest.raises(TypeError, match="offset must be an integer, not bool"):
+        DiskColumn(name="x", file="x.npy", offset=True, dtype="float32", shape=(4,))
+    with pytest.raises(TypeError, match="offset must be an integer"):
+        DiskColumn(name="x", file="x.npy", offset=1.5, dtype="float32", shape=(4,))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="offset must be a non-negative integer >= 0"):
+        DiskColumn(name="x", file="x.npy", offset=-1, dtype="float32", shape=(4,))
+
+
+def test_sampler_module_call_n_uses_shared_non_negative_int_validator() -> None:
+    sampler = _StubSampler(SamplerConfig(), rngs=nnx.Rngs(0))
+    assert sampler(jnp.int32(3)) == [0, 1, 2]  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="n must be an integer, not bool"):
+        sampler(True)
+    with pytest.raises(TypeError, match="n must be an integer"):
+        sampler(1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="n must be a non-negative integer >= 0"):
+        sampler(-1)

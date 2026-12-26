@@ -9,15 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- `datarax.core`, `datarax.batching`, `datarax.checkpoint`, `datarax.operators`,
-  `datarax.pipeline`, `datarax.samplers`, `datarax.sources`, and `datarax.utils`: replaced all 15
-  hand-written integer-count validation sites (`BlockOrder`, `buffer_bytes`, `DefaultBatcher`,
-  `BatcherModule`, `batched_spec`, `IteratorCheckpoint.save_if_due`, `TimeSeriesSpec`,
-  `PatchDropoutOperatorConfig`, `EpochPlan`, `validate_sampler_bounds`, `BufferSamplerConfig`,
-  `SlidingWindowSamplerConfig`, `temporal_split`, `StreamingSourceConfigBase`, `StreamBatches`,
-  and `multirate_align`) with `substrax.validation.validate_positive_int` and
-  `validate_non_negative_int`, accepting PEP 357 `__index__` scalars (coerced to plain `int`),
-  refusing `bool` with `TypeError`, and raising the shared `substrax.validation` messages (#154).
+- `datarax.core`, `datarax.batching`, `datarax.checkpoint`, `datarax.control`,
+  `datarax.operators`, `datarax.pipeline`, `datarax.samplers`, `datarax.sources`, and
+  `datarax.utils`: replaced all 23 hand-written integer-count validation sites (`BlockOrder`,
+  `buffer_bytes`, `HostResources`, `SamplerModule.__call__`, `DefaultBatcher`, `BatcherModule`,
+  `batched_spec`, `IteratorCheckpoint.save_if_due`, `create_prefetch_stream`, `TimeSeriesSpec`,
+  `PatchDropoutOperatorConfig`, `EpochPlan`, `HostStage.batches`, `materialize`,
+  `validate_sampler_bounds`, `BufferSamplerConfig`, `ShuffleSamplerConfig`,
+  `SlidingWindowSamplerConfig`, `temporal_split`, `StreamingSourceConfigBase`,
+  `MemorySourceConfig`, `DiskColumn`, `StreamBatches`, and `multirate_align`) with
+  `substrax.validation.validate_positive_int` and `validate_non_negative_int`, accepting PEP 357
+  `__index__` scalars (coerced to plain `int`), refusing `bool` with `TypeError`, and raising
+  the shared `substrax.validation` messages (#154).
 
 ## [0.1.28] - 2026-12-24
 
