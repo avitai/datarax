@@ -38,6 +38,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import DTypeLike
 from numpy.typing import ArrayLike
+from substrax.validation import validate_positive_int
 
 from datarax.core.data_source import DataSourceModule
 
@@ -73,7 +74,9 @@ def add_leading_dim(spec_leaf: jax.ShapeDtypeStruct, size: int) -> jax.ShapeDtyp
     return jax.ShapeDtypeStruct(shape=(size, *spec_leaf.shape), dtype=spec_leaf.dtype)
 
 
-def batched_spec(element_spec: Any, batch_size: int) -> Any:
+def batched_spec(  # noqa: DOC502 - substrax.validation.validate_positive_int raises
+    element_spec: Any, batch_size: int
+) -> Any:
     """Lift a per-element spec PyTree into the spec of a batch of ``batch_size`` records.
 
     The returned PyTree has the structure of ``element_spec`` with a leading ``batch_size``
@@ -91,8 +94,7 @@ def batched_spec(element_spec: Any, batch_size: int) -> Any:
     Raises:
         ValueError: If ``batch_size`` is not positive.
     """
-    if batch_size <= 0:
-        raise ValueError(f"batch_size must be positive, got {batch_size}.")
+    batch_size = validate_positive_int(batch_size, "batch_size")
 
     return jax.tree.map(
         lambda leaf: add_leading_dim(leaf, batch_size),

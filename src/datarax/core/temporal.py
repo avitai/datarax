@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from substrax.validation import validate_positive_int
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TimeSeriesSpec:
@@ -37,13 +39,15 @@ class TimeSeriesSpec:
 
     def __post_init__(self) -> None:
         """Validate that ``driver_length`` is a positive integer multiple of ``solution_length``."""
-        if self.solution_length <= 0:
-            raise ValueError("solution_length must be positive.")
-        if self.driver_length % self.solution_length != 0:
+        driver_length = validate_positive_int(self.driver_length, "driver_length")
+        solution_length = validate_positive_int(self.solution_length, "solution_length")
+        object.__setattr__(self, "driver_length", driver_length)
+        object.__setattr__(self, "solution_length", solution_length)
+        if driver_length % solution_length != 0:
             raise ValueError(
                 "driver_length must be an integer multiple of solution_length "
-                f"(got driver_length={self.driver_length}, "
-                f"solution_length={self.solution_length})."
+                f"(got driver_length={driver_length}, "
+                f"solution_length={solution_length})."
             )
 
     @property

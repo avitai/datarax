@@ -9,6 +9,8 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
+from substrax.validation import validate_positive_int
+
 from datarax.core.element_batch import Batch, Element
 from datarax.core.spec import batched_spec
 from datarax.core.structural import StructuralModule
@@ -57,7 +59,7 @@ class BatcherModule(StructuralModule):
 
     # No custom __init__ needed - StructuralModule.__init__ handles everything
 
-    def process(
+    def process(  # noqa: DOC503 - substrax.validation.validate_positive_int raises
         self,
         elements: list[Element] | Iterator[Element],
         *args: Any,
@@ -85,8 +87,7 @@ class BatcherModule(StructuralModule):
             ValueError: If batch_size is not positive.
             NotImplementedError: If a subclass does not override this method.
         """
-        if batch_size <= 0:
-            raise ValueError("batch_size must be positive")
+        batch_size = validate_positive_int(batch_size, "batch_size")
 
         # Subclasses implement the actual batching logic
         del elements, args, drop_remainder, kwargs

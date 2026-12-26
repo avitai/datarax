@@ -240,7 +240,7 @@ class TestErrors:
             checkpoint.save(Stateless(), step=0)  # type: ignore[arg-type]
 
     def test_non_positive_interval_is_rejected(self, checkpoint, data):
-        with pytest.raises(ValueError, match="interval must be positive"):
+        with pytest.raises(ValueError, match="interval must be a positive integer >= 1"):
             checkpoint.save_if_due(SimpleIterator(data), 0, interval=0)
 
 

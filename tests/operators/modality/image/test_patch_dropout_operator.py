@@ -70,7 +70,7 @@ class TestPatchDropoutOperatorConfig:
 
     def test_invalid_num_patches_negative(self):
         """Test validation of negative num_patches."""
-        with pytest.raises(ValueError, match="num_patches must be non-negative"):
+        with pytest.raises(ValueError, match="num_patches must be a non-negative integer >= 0"):
             PatchDropoutOperatorConfig(
                 field_key="image",
                 num_patches=-1,
@@ -86,7 +86,7 @@ class TestPatchDropoutOperatorConfig:
 
     def test_invalid_patch_size_negative(self):
         """Test validation of negative patch_size."""
-        with pytest.raises(ValueError, match="patch_size dimensions must be positive"):
+        with pytest.raises(ValueError, match="patch_size\\[0\\] must be a positive integer >= 1"):
             PatchDropoutOperatorConfig(
                 field_key="image",
                 num_patches=4,
@@ -95,7 +95,7 @@ class TestPatchDropoutOperatorConfig:
 
     def test_invalid_patch_size_tuple_negative(self):
         """Test validation of negative dimensions in patch_size tuple."""
-        with pytest.raises(ValueError, match="patch_size dimensions must be positive"):
+        with pytest.raises(ValueError, match="patch_size\\[1\\] must be a positive integer >= 1"):
             PatchDropoutOperatorConfig(
                 field_key="image",
                 num_patches=4,

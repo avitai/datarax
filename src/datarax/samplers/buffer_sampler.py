@@ -22,6 +22,7 @@ import jax.numpy as jnp
 from flax import nnx
 from jaxtyping import PyTree
 from substrax.math import as_bool_mask
+from substrax.validation import validate_positive_int
 
 from datarax.core.config import SamplerConfig
 from datarax.core.sampler import SamplerModule
@@ -59,17 +60,17 @@ class BufferSamplerConfig(SamplerConfig):
     def __post_init__(self) -> None:
         """Validate buffer-sampler invariants."""
         super().__post_init__()
-        if self.capacity <= 0:
-            raise ValueError(f"capacity must be positive, got {self.capacity}.")
-        if self.prefill <= 0:
-            raise ValueError(f"prefill must be positive, got {self.prefill}.")
-        if self.prefill > self.capacity:
+        capacity = validate_positive_int(self.capacity, "capacity")
+        prefill = validate_positive_int(self.prefill, "prefill")
+        sample_size = validate_positive_int(self.sample_size, "sample_size")
+        object.__setattr__(self, "capacity", capacity)
+        object.__setattr__(self, "prefill", prefill)
+        object.__setattr__(self, "sample_size", sample_size)
+        if prefill > capacity:
             raise ValueError("prefill cannot exceed capacity.")
-        if self.sample_size <= 0:
-            raise ValueError(f"sample_size must be positive, got {self.sample_size}.")
-        if self.sample_size > self.capacity:
+        if sample_size > capacity:
             raise ValueError("sample_size cannot exceed capacity.")
-        if self.prefill < self.sample_size:
+        if prefill < sample_size:
             raise ValueError("prefill must be at least sample_size.")
         if self.write_mode not in _WRITE_MODES:
             raise ValueError(f"write_mode must be one of {_WRITE_MODES}, got {self.write_mode!r}.")

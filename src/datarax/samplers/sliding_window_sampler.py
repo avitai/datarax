@@ -18,6 +18,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 from flax import nnx
+from substrax.validation import validate_positive_int
 
 from datarax.core.config import SamplerConfig
 from datarax.core.sampler import SamplerModule
@@ -49,14 +50,17 @@ class SlidingWindowSamplerConfig(SamplerConfig):
     def __post_init__(self) -> None:
         """Validate window/stride invariants."""
         super().__post_init__()
-        if self.window_size <= 0:
-            raise ValueError(f"window_size must be positive, got {self.window_size}.")
-        if self.stride <= 0:
-            raise ValueError(f"stride must be positive, got {self.stride}.")
-        if self.num_records is not None and self.num_records < self.window_size:
-            raise ValueError(
-                f"num_records ({self.num_records}) must be >= window_size ({self.window_size})."
-            )
+        window_size = validate_positive_int(self.window_size, "window_size")
+        stride = validate_positive_int(self.stride, "stride")
+        object.__setattr__(self, "window_size", window_size)
+        object.__setattr__(self, "stride", stride)
+        if self.num_records is not None:
+            num_records = validate_positive_int(self.num_records, "num_records")
+            object.__setattr__(self, "num_records", num_records)
+            if num_records < window_size:
+                raise ValueError(
+                    f"num_records ({num_records}) must be >= window_size ({window_size})."
+                )
 
 
 class SlidingWindowSampler(SamplerModule[jax.Array]):

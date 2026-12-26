@@ -30,6 +30,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 from flax import nnx
+from substrax.validation import validate_non_negative_int, validate_positive_int
 
 from datarax.core.config import require_stochastic
 from datarax.core.element_batch import Element
@@ -72,19 +73,18 @@ class PatchDropoutOperatorConfig(ModalityOperatorConfig):
         super().__post_init__()
 
         # Validate num_patches
-        if not isinstance(self.num_patches, int):
-            raise TypeError(f"num_patches must be an integer, got {type(self.num_patches)}")
-        if self.num_patches < 0:
-            raise ValueError(f"num_patches must be non-negative, got {self.num_patches}")
+        object.__setattr__(
+            self, "num_patches", validate_non_negative_int(self.num_patches, "num_patches")
+        )
 
         # Validate patch_size
         if not isinstance(self.patch_size, tuple):
             raise TypeError(f"patch_size must be tuple[int, int], got {type(self.patch_size)}")
         if len(self.patch_size) != 2:
             raise ValueError(f"patch_size must be a tuple of length 2, got {self.patch_size}")
-        patch_h, patch_w = self.patch_size
-        if patch_h <= 0 or patch_w <= 0:
-            raise ValueError(f"patch_size dimensions must be positive, got {self.patch_size}")
+        patch_h = validate_positive_int(self.patch_size[0], "patch_size[0]")
+        patch_w = validate_positive_int(self.patch_size[1], "patch_size[1]")
+        object.__setattr__(self, "patch_size", (patch_h, patch_w))
 
         # Validate drop_value
         if not isinstance(self.drop_value, int | float):

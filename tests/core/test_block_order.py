@@ -271,6 +271,31 @@ class TestRefusals:
         with pytest.raises(dataclasses.FrozenInstanceError):
             order.block_size = 3  # type: ignore[misc]
 
+    def test_block_order_uses_substrax_validate_positive_int(self) -> None:
+        order = BlockOrder(
+            block_size=np.int64(4),  # type: ignore[arg-type]
+            blocks_per_buffer=jnp.int32(1),  # type: ignore[arg-type]
+        )
+        assert order.block_size == 4 and type(order.block_size) is int
+        assert order.blocks_per_buffer == 1 and type(order.blocks_per_buffer) is int
+
+        with pytest.raises(TypeError, match="block_size must be an integer, not bool"):
+            BlockOrder(block_size=True, blocks_per_buffer=1)
+        with pytest.raises(ValueError, match="block_size must be a positive integer >= 1"):
+            BlockOrder(block_size=0, blocks_per_buffer=1)
+        with pytest.raises(TypeError):
+            jax.jit(lambda n: BlockOrder(block_size=n, blocks_per_buffer=1))(jnp.int32(4))
+
+        assert buffer_bytes(order, np.int64(10), jnp.int32(8)) == 32  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="length must be an integer, not bool"):
+            buffer_bytes(order, True, 8)
+        with pytest.raises(ValueError, match="length must be a positive integer >= 1"):
+            buffer_bytes(order, 0, 8)
+        with pytest.raises(TypeError, match="record_bytes must be an integer, not bool"):
+            buffer_bytes(order, 10, False)
+        with pytest.raises(ValueError, match="record_bytes must be a non-negative integer >= 0"):
+            buffer_bytes(order, 10, -1)
+
 
 class TestBufferBytes:
     """The page cache a block order keeps resident: one buffer's records, or every record."""

@@ -33,6 +33,7 @@ import jax
 import numpy as np
 from jax.typing import ArrayLike
 from jaxtyping import PyTree
+from substrax.validation import validate_positive_int
 
 from datarax.core import batch_ops
 from datarax.core.data_source import Provenance, RecordIdentity
@@ -164,7 +165,7 @@ class StreamBatches[T](Iterator[T]):
     its records' provenance, one mapping per row.
     """
 
-    def __init__(  # noqa: PLR0913 - the read's batch rule, order and reads are separate settings
+    def __init__(  # noqa: PLR0913, DOC502 - separate settings; substrax.validation raises
         self,
         source: PassReader,
         batch_size: int,
@@ -190,12 +191,12 @@ class StreamBatches[T](Iterator[T]):
         Raises:
             ValueError: If ``batch_size``, ``read_size`` or ``num_passes`` is below one.
         """
-        read_size = batch_size if read_size is None else read_size
-        for name, value in (("batch_size", batch_size), ("read_size", read_size)):
-            if value < 1:
-                raise ValueError(f"{name} must be at least 1; got {value}")
-        if num_passes is not None and num_passes < 1:
-            raise ValueError(f"num_passes must be at least 1 or None; got {num_passes}")
+        batch_size = validate_positive_int(batch_size, "batch_size")
+        read_size = (
+            batch_size if read_size is None else validate_positive_int(read_size, "read_size")
+        )
+        if num_passes is not None:
+            num_passes = validate_positive_int(num_passes, "num_passes")
         self._source = source
         self._batch_size = batch_size
         self._read_size = read_size

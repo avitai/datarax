@@ -22,8 +22,9 @@ so shuffling never crosses temporal boundaries.
 from __future__ import annotations
 
 import math
-import operator
 from dataclasses import dataclass
+
+from substrax.validation import validate_non_negative_int, validate_positive_int
 
 
 def _validate_geometry(n_steps: int, win: int, step: int, purge: int) -> None:
@@ -155,7 +156,7 @@ class TemporalSplit:
     test_start: int
 
 
-def temporal_split(
+def temporal_split(  # noqa: DOC503 - substrax.validation raises TypeError/ValueError
     num_steps: int,
     *,
     validation_fraction: float,
@@ -196,23 +197,10 @@ def temporal_split(
             and purging leave the training split or any requested held-out split
             empty.
     """
-    coerced: list[int] = []
-    for arg_name, raw in (
-        ("num_steps", num_steps),
-        ("window_size", window_size),
-        ("stride", stride),
-        ("gap", gap),
-    ):
-        if isinstance(raw, bool):
-            msg = f"{arg_name} must be an integer, got bool"
-            raise TypeError(msg)
-        try:
-            coerced.append(operator.index(raw))
-        except TypeError as exc:
-            msg = f"{arg_name} must be an integer, got {type(raw).__name__}"
-            raise TypeError(msg) from exc
-
-    n_steps, win, step, purge = coerced
+    n_steps = validate_positive_int(num_steps, "num_steps")
+    win = validate_positive_int(window_size, "window_size")
+    step = validate_positive_int(stride, "stride")
+    purge = validate_non_negative_int(gap, "gap")
     _validate_geometry(n_steps, win, step, purge)
     _validate_fractions(validation_fraction, test_fraction)
 
