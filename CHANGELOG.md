@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.29] - 2026-12-26
+
 ### Changed
 
 - Updated sibling dependency pins to `substrax>=0.1.55,<0.1.56` and `calibrax>=0.1.41,<0.1.42`
