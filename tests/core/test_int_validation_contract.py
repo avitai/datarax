@@ -1,0 +1,256 @@
+"""Contract tests pinning shared ``substrax.validation`` integer checks across datarax (#154)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from flax import nnx
+
+from datarax.batching.default_batcher import DefaultBatcher, DefaultBatcherConfig
+from datarax.checkpoint.iterators import IteratorCheckpoint
+from datarax.core.batcher import BatcherModule
+from datarax.core.config import StructuralConfig
+from datarax.core.element_batch import Element
+from datarax.core.spec import batched_spec
+from datarax.core.temporal import TimeSeriesSpec
+from datarax.operators.modality.image.patch_dropout_operator import PatchDropoutOperatorConfig
+from datarax.pipeline.epochs import EpochPlan
+from datarax.samplers._validation import validate_sampler_bounds
+from datarax.samplers.buffer_sampler import BufferSamplerConfig
+from datarax.samplers.sliding_window_sampler import SlidingWindowSamplerConfig
+from datarax.samplers.temporal_split import temporal_split
+from datarax.sources._config_base import StreamingSourceConfigBase
+from datarax.sources.stream_iterator import StreamBatches, StreamChunk
+from datarax.utils.multirate import multirate_align
+
+
+class _StubBatcher(BatcherModule):
+    pass
+
+
+class _TinyStream:
+    def open(self) -> Iterator[StreamChunk]:
+        return iter(())
+
+
+def test_default_batcher_uses_shared_positive_int_validator() -> None:
+    batcher = DefaultBatcher(DefaultBatcherConfig(), rngs=nnx.Rngs(0))
+    elems = [Element(data={"x": jnp.array(i)}) for i in range(4)]
+    batches = list(batcher.process(iter(elems), batch_size=jnp.int32(2)))  # type: ignore[arg-type]
+    assert len(batches) == 2
+    with pytest.raises(TypeError, match="batch_size must be an integer, not bool"):
+        list(batcher.process(iter(elems[:1]), batch_size=True))
+    with pytest.raises(ValueError, match="batch_size must be a positive integer >= 1"):
+        list(batcher.process(iter(elems[:1]), batch_size=0))
+
+
+def test_base_batcher_uses_shared_positive_int_validator() -> None:
+    batcher = _StubBatcher(StructuralConfig(), rngs=nnx.Rngs(0))
+    with pytest.raises(NotImplementedError):
+        batcher.process([], batch_size=np.int64(2))  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="batch_size must be an integer, not bool"):
+        batcher.process([], batch_size=True)
+    with pytest.raises(ValueError, match="batch_size must be a positive integer >= 1"):
+        batcher.process([], batch_size=0)
+
+
+def test_batched_spec_uses_shared_positive_int_validator() -> None:
+    spec = {"x": jax.ShapeDtypeStruct((3,), jnp.float32)}
+    batched = batched_spec(spec, batch_size=jnp.int32(4))  # type: ignore[arg-type]
+    assert batched["x"].shape == (4, 3)
+    with pytest.raises(TypeError, match="batch_size must be an integer, not bool"):
+        batched_spec(spec, batch_size=True)
+    with pytest.raises(ValueError, match="batch_size must be a positive integer >= 1"):
+        batched_spec(spec, batch_size=0)
+
+
+def test_iterator_checkpoint_interval_uses_shared_positive_int_validator(tmp_path: Any) -> None:
+    cp = IteratorCheckpoint(tmp_path)
+    assert cp.save_if_due(object(), step=1, interval=np.int64(2)) is None  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="interval must be an integer, not bool"):
+        cp.save_if_due(object(), step=1, interval=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="interval must be a positive integer >= 1"):
+        cp.save_if_due(object(), step=1, interval=0)  # type: ignore[arg-type]
+
+
+def test_time_series_spec_uses_shared_positive_int_validator() -> None:
+    spec = TimeSeriesSpec(
+        driver_length=np.int64(12),  # type: ignore[arg-type]
+        solution_length=jnp.int32(4),  # type: ignore[arg-type]
+    )
+    assert spec.driver_length == 12 and type(spec.driver_length) is int
+    assert spec.solution_length == 4 and type(spec.solution_length) is int
+    with pytest.raises(TypeError, match="solution_length must be an integer, not bool"):
+        TimeSeriesSpec(driver_length=12, solution_length=True)
+    with pytest.raises(ValueError, match="solution_length must be a positive integer >= 1"):
+        TimeSeriesSpec(driver_length=12, solution_length=0)
+
+
+def test_patch_dropout_config_uses_shared_int_validators() -> None:
+    cfg = PatchDropoutOperatorConfig(
+        field_key="image",
+        stochastic=True,
+        stream_name="dropout",
+        num_patches=jnp.int32(0),  # type: ignore[arg-type]
+        patch_size=(np.int64(4), jnp.int32(8)),  # type: ignore[arg-type]
+    )
+    assert cfg.num_patches == 0 and type(cfg.num_patches) is int
+    assert cfg.patch_size == (4, 8) and all(type(d) is int for d in cfg.patch_size)
+    with pytest.raises(TypeError, match="num_patches must be an integer, not bool"):
+        PatchDropoutOperatorConfig(
+            field_key="image", stochastic=True, stream_name="dropout", num_patches=True
+        )
+    with pytest.raises(ValueError, match="num_patches must be a non-negative integer >= 0"):
+        PatchDropoutOperatorConfig(
+            field_key="image", stochastic=True, stream_name="dropout", num_patches=-1
+        )
+    with pytest.raises(TypeError, match="patch_size\\[0\\] must be an integer, not bool"):
+        PatchDropoutOperatorConfig(
+            field_key="image", stochastic=True, stream_name="dropout", patch_size=(True, 8)
+        )
+    with pytest.raises(ValueError, match="patch_size\\[1\\] must be a positive integer >= 1"):
+        PatchDropoutOperatorConfig(
+            field_key="image", stochastic=True, stream_name="dropout", patch_size=(8, 0)
+        )
+
+
+def test_epoch_plan_uses_shared_positive_int_validator() -> None:
+    plan = EpochPlan(
+        length=10,
+        batch_size=np.int64(2),  # type: ignore[arg-type]
+        drop_last=False,
+        num_epochs=jnp.int32(3),  # type: ignore[arg-type]
+    )
+    assert plan.batch_size == 2 and type(plan.batch_size) is int
+    assert plan.num_epochs == 3 and type(plan.num_epochs) is int
+    stream_plan = EpochPlan(length=None, batch_size=2, drop_last=False, num_epochs=None)
+    assert stream_plan.num_epochs is None
+    with pytest.raises(TypeError, match="batch_size must be an integer, not bool"):
+        EpochPlan(length=10, batch_size=True, drop_last=False, num_epochs=1)
+    with pytest.raises(ValueError, match="batch_size must be a positive integer >= 1"):
+        EpochPlan(length=10, batch_size=0, drop_last=False, num_epochs=1)
+    with pytest.raises(TypeError, match="num_epochs must be an integer, not bool"):
+        EpochPlan(length=10, batch_size=2, drop_last=False, num_epochs=True)
+    with pytest.raises(ValueError, match="num_epochs must be a positive integer >= 1"):
+        EpochPlan(length=10, batch_size=2, drop_last=False, num_epochs=0)
+
+
+def test_validate_sampler_bounds_uses_shared_validator_with_infinite_sentinel() -> None:
+    validate_sampler_bounds(np.int64(10), jnp.int32(2))  # type: ignore[arg-type]
+    validate_sampler_bounds(10, -1)
+    with pytest.raises(ValueError, match="num_records is required"):
+        validate_sampler_bounds(None, 1)
+    with pytest.raises(TypeError, match="num_records must be an integer, not bool"):
+        validate_sampler_bounds(True, 1)
+    with pytest.raises(ValueError, match="num_records must be a positive integer >= 1"):
+        validate_sampler_bounds(0, 1)
+    with pytest.raises(TypeError, match="num_epochs must be an integer, not bool"):
+        validate_sampler_bounds(10, True)
+    with pytest.raises(ValueError, match="num_epochs"):
+        validate_sampler_bounds(10, 0)
+    with pytest.raises(ValueError, match="num_epochs"):
+        validate_sampler_bounds(10, -2)
+
+
+def test_buffer_sampler_config_uses_shared_positive_int_validator() -> None:
+    cfg = BufferSamplerConfig(
+        capacity=np.int64(8),  # type: ignore[arg-type]
+        prefill=jnp.int32(4),  # type: ignore[arg-type]
+        sample_size=np.int64(2),  # type: ignore[arg-type]
+    )
+    assert cfg.capacity == 8 and type(cfg.capacity) is int
+    assert cfg.prefill == 4 and type(cfg.prefill) is int
+    assert cfg.sample_size == 2 and type(cfg.sample_size) is int
+    with pytest.raises(TypeError, match="capacity must be an integer, not bool"):
+        BufferSamplerConfig(capacity=True, prefill=1, sample_size=1)
+    with pytest.raises(ValueError, match="capacity must be a positive integer >= 1"):
+        BufferSamplerConfig(capacity=0, prefill=1, sample_size=1)
+    with pytest.raises(TypeError, match="prefill must be an integer, not bool"):
+        BufferSamplerConfig(capacity=4, prefill=True, sample_size=1)
+    with pytest.raises(ValueError, match="sample_size must be a positive integer >= 1"):
+        BufferSamplerConfig(capacity=4, prefill=2, sample_size=0)
+
+
+def test_sliding_window_sampler_config_uses_shared_positive_int_validator() -> None:
+    cfg = SlidingWindowSamplerConfig(
+        num_records=np.int64(10),  # type: ignore[arg-type]
+        window_size=jnp.int32(3),  # type: ignore[arg-type]
+        stride=np.int64(2),  # type: ignore[arg-type]
+    )
+    assert cfg.window_size == 3 and type(cfg.window_size) is int
+    assert cfg.stride == 2 and type(cfg.stride) is int
+    with pytest.raises(TypeError, match="window_size must be an integer, not bool"):
+        SlidingWindowSamplerConfig(window_size=True, stride=1)
+    with pytest.raises(ValueError, match="window_size must be a positive integer >= 1"):
+        SlidingWindowSamplerConfig(window_size=0, stride=1)
+    with pytest.raises(TypeError, match="stride must be an integer, not bool"):
+        SlidingWindowSamplerConfig(window_size=2, stride=False)
+    with pytest.raises(ValueError, match="stride must be a positive integer >= 1"):
+        SlidingWindowSamplerConfig(window_size=2, stride=0)
+
+
+def test_temporal_split_uses_shared_int_validators() -> None:
+    split = temporal_split(
+        np.int64(20),  # type: ignore[arg-type]
+        window_size=jnp.int32(4),  # type: ignore[arg-type]
+        stride=np.int64(1),  # type: ignore[arg-type]
+        gap=jnp.int32(0),  # type: ignore[arg-type]
+        validation_fraction=0.2,
+        test_fraction=0.2,
+    )
+    assert len(split.train) > 0
+    with pytest.raises(TypeError, match="num_steps must be an integer, not bool"):
+        temporal_split(True, window_size=4, validation_fraction=0.2, test_fraction=0.2)
+    with pytest.raises(ValueError, match="window_size must be a positive integer >= 1"):
+        temporal_split(20, window_size=0, validation_fraction=0.2, test_fraction=0.2)
+    with pytest.raises(ValueError, match="stride must be a positive integer >= 1"):
+        temporal_split(20, window_size=4, stride=0, validation_fraction=0.2, test_fraction=0.2)
+    with pytest.raises(ValueError, match="gap must be a non-negative integer >= 0"):
+        temporal_split(20, window_size=4, gap=-1, validation_fraction=0.2, test_fraction=0.2)
+
+
+def test_streaming_source_config_uses_shared_positive_int_validator() -> None:
+    cfg = StreamingSourceConfigBase(
+        name="d",
+        split="train",
+        shuffle_buffer_size=jnp.int32(16),  # type: ignore[arg-type]
+    )
+    assert cfg.shuffle_buffer_size == 16 and type(cfg.shuffle_buffer_size) is int
+    with pytest.raises(TypeError, match="shuffle_buffer_size must be an integer, not bool"):
+        StreamingSourceConfigBase(name="d", split="train", shuffle_buffer_size=True)
+    with pytest.raises(ValueError, match="shuffle_buffer_size must be a positive integer >= 1"):
+        StreamingSourceConfigBase(name="d", split="train", shuffle_buffer_size=0)
+
+
+def test_stream_batches_uses_shared_positive_int_validator() -> None:
+    kwargs = {"key": None, "with_provenance": False, "drop_last": False}
+    it = StreamBatches(
+        _TinyStream(),  # type: ignore[arg-type]
+        batch_size=np.int64(2),  # type: ignore[arg-type]
+        num_passes=jnp.int32(1),  # type: ignore[arg-type]
+        read_size=jnp.int32(2),  # type: ignore[arg-type]
+        **kwargs,
+    )
+    assert it._batch_size == 2 and type(it._batch_size) is int
+    with pytest.raises(TypeError, match="batch_size must be an integer, not bool"):
+        StreamBatches(_TinyStream(), batch_size=True, num_passes=1, read_size=None, **kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="batch_size must be a positive integer >= 1"):
+        StreamBatches(_TinyStream(), batch_size=0, num_passes=1, read_size=None, **kwargs)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="read_size must be an integer, not bool"):
+        StreamBatches(_TinyStream(), batch_size=2, num_passes=1, read_size=True, **kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="num_passes must be a positive integer >= 1"):
+        StreamBatches(_TinyStream(), batch_size=2, num_passes=0, read_size=None, **kwargs)  # type: ignore[arg-type]
+
+
+def test_multirate_align_uses_shared_positive_int_validator() -> None:
+    aligned = multirate_align({"a": np.array([1.0, 2.0])}, {"a": jnp.int32(2)})  # type: ignore[dict-item]
+    assert aligned["a"].shape == (4,)
+    with pytest.raises(TypeError, match="rate_factors\\['a'\\] must be an integer, not bool"):
+        multirate_align({"a": np.array([1.0])}, {"a": True})
+    with pytest.raises(ValueError, match="rate_factors\\['a'\\] must be a positive integer >= 1"):
+        multirate_align({"a": np.array([1.0])}, {"a": 0})

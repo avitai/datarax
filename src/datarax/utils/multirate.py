@@ -11,9 +11,10 @@ provided so the rate-conversion cost is paid once per dataset, not per batch.
 from __future__ import annotations
 
 import numpy as np
+from substrax.validation import validate_positive_int
 
 
-def multirate_align(
+def multirate_align(  # noqa: DOC502 - substrax.validation.validate_positive_int raises
     channels: dict[str, np.ndarray],
     rate_factors: dict[str, int],
     *,
@@ -37,13 +38,14 @@ def multirate_align(
     Raises:
         ValueError: If any rate factor is not a positive integer.
     """
-    for key, factor in rate_factors.items():
-        if not isinstance(factor, int) or factor <= 0:
-            raise ValueError(f"rate_factors[{key!r}] must be a positive int, got {factor!r}.")
+    validated_factors = {
+        key: validate_positive_int(factor, f"rate_factors[{key!r}]")
+        for key, factor in rate_factors.items()
+    }
 
     out: dict[str, np.ndarray] = {}
     for key, value in channels.items():
-        factor = rate_factors.get(key, 1)
+        factor = validated_factors.get(key, 1)
         out[key] = value if factor == 1 else np.repeat(value, factor, axis=axis)
     return out
 

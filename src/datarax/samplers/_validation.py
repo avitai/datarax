@@ -1,6 +1,9 @@
 """Validation helpers shared by sampler configs."""
 
 import logging
+import operator
+
+from substrax.validation import validate_positive_int
 
 
 logger = logging.getLogger(__name__)
@@ -10,10 +13,15 @@ def validate_sampler_bounds(num_records: int | None, num_epochs: int) -> None:
     """Validate common sampler config bounds for record and epoch counts."""
     if num_records is None:
         raise ValueError("num_records is required")
-    if num_records <= 0:
-        raise ValueError(f"num_records must be positive, got {num_records}")
-    if num_epochs < -1 or num_epochs == 0:
-        raise ValueError(f"num_epochs must be positive or -1 (infinite), got {num_epochs}")
+    validate_positive_int(num_records, "num_records")
+    if isinstance(num_epochs, bool):
+        raise TypeError(f"num_epochs must be an integer, not bool (got {num_epochs!r})")
+    try:
+        epochs = operator.index(num_epochs)
+    except TypeError as exc:
+        raise TypeError(f"num_epochs must be an integer, got {type(num_epochs).__name__}") from exc
+    if epochs != -1:
+        validate_positive_int(epochs, "num_epochs")
 
 
 def validate_seed(seed: int) -> None:

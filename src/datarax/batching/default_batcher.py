@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from flax import nnx
+from substrax.validation import validate_positive_int
 
 from datarax.core import batch_ops
 from datarax.core.batcher import BatcherModule
@@ -63,7 +64,7 @@ class DefaultBatcher(BatcherModule):
         super().__init__(config, rngs=rngs, name=name)
         self.collate_fn: Callable[[list[Element]], Batch] | None = collate_fn
 
-    def process(
+    def process(  # noqa: DOC502 - substrax.validation.validate_positive_int raises
         self,
         elements: Iterator[Element],
         *_args: Any,
@@ -87,8 +88,7 @@ class DefaultBatcher(BatcherModule):
         Raises:
             ValueError: If batch_size is not positive.
         """
-        if batch_size <= 0:
-            raise ValueError(f"batch_size must be positive, got {batch_size}")
+        batch_size = validate_positive_int(batch_size, "batch_size")
 
         batch_buffer: list[Element] = []
 

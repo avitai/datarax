@@ -99,5 +99,5 @@ class TestTheBaseRules:
 def test_a_stream_config_and_its_subclass_refuse_an_empty_shuffle_buffer(config: type) -> None:
     for built in (config, _subclass(config)):
         assert built(name="mnist", split="train").shuffle_buffer_size == 1000
-        with pytest.raises(ValueError, match="shuffle_buffer_size must be at least 1"):
+        with pytest.raises(ValueError, match="shuffle_buffer_size must be a positive integer >= 1"):
             built(name="mnist", split="train", shuffle_buffer_size=0)

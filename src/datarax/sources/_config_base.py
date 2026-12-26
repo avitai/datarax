@@ -3,6 +3,8 @@
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
+from substrax.validation import validate_positive_int
+
 from datarax.core.config import StructuralConfig
 
 
@@ -58,7 +60,7 @@ class StreamingSourceConfigBase(SourceConfigBase):
 
     shuffle_buffer_size: int = 1000
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: DOC502 - substrax.validation.validate_positive_int raises
         """Validate the dataset fields and the buffer.
 
         Raises:
@@ -66,7 +68,8 @@ class StreamingSourceConfigBase(SourceConfigBase):
                 buffer holds no record.
         """
         super().__post_init__()
-        if self.shuffle_buffer_size < 1:
-            raise ValueError(
-                f"shuffle_buffer_size must be at least 1; got {self.shuffle_buffer_size}"
-            )
+        object.__setattr__(
+            self,
+            "shuffle_buffer_size",
+            validate_positive_int(self.shuffle_buffer_size, "shuffle_buffer_size"),
+        )

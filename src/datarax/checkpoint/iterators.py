@@ -18,6 +18,7 @@ from typing import Any, Self
 
 from substrax.checkpoint import CheckpointStore, OrbaxCheckpointStore
 from substrax.typing import Checkpointable
+from substrax.validation import validate_positive_int
 
 
 logger = logging.getLogger(__name__)
@@ -183,7 +184,7 @@ class IteratorCheckpoint:
         logger.info("Saved %s state at step %d to %s", type(target).__name__, step, path)
         return path
 
-    def save_if_due(
+    def save_if_due(  # noqa: DOC502 - substrax.validation.validate_positive_int raises
         self,
         target: Checkpointable,
         step: int,
@@ -208,8 +209,7 @@ class IteratorCheckpoint:
         Raises:
             ValueError: If ``interval`` is not positive.
         """
-        if interval <= 0:
-            raise ValueError(f"interval must be positive, got {interval}")
+        interval = validate_positive_int(interval, "interval")
         if step % interval != 0:
             return None
         return self.save(target, step, epoch=epoch, metadata=metadata)

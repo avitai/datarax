@@ -29,6 +29,7 @@ import jax.numpy as jnp
 import numpy as np
 from flax import nnx
 from jax.typing import ArrayLike
+from substrax.validation import validate_positive_int
 
 from datarax.core.block_order import BlockOrder
 from datarax.core.data_source import DataSourceModule
@@ -69,11 +70,10 @@ class EpochPlan:
                 skips every record because a batch is larger than an epoch, or a block order
                 is given for a source without a length.
         """
-        if self.batch_size < 1:
-            raise ValueError(f"batch_size must be at least 1; got {self.batch_size}")
-        if self.num_epochs is not None and self.num_epochs < 1:
-            raise ValueError(
-                f"num_epochs must be at least 1, or None for a stream; got {self.num_epochs}"
+        object.__setattr__(self, "batch_size", validate_positive_int(self.batch_size, "batch_size"))
+        if self.num_epochs is not None:
+            object.__setattr__(
+                self, "num_epochs", validate_positive_int(self.num_epochs, "num_epochs")
             )
         if self.length == 0:
             raise ValueError("the source has no records, so no batch can be served")

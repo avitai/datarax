@@ -33,11 +33,11 @@ words (:mod:`datarax.core.index_words`), exact for every length up to ``2**63``.
 from __future__ import annotations
 
 import dataclasses
-import operator
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from substrax.validation import validate_non_negative_int, validate_positive_int
 
 from datarax.core import index_words
 from datarax.core.index_shuffle import shuffle_positions
@@ -67,7 +67,7 @@ class BlockOrder:
     block_size: int
     blocks_per_buffer: int
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: DOC503 - substrax.validation raises TypeError/ValueError
         """Refuse an order no record can be read under.
 
         Raises:
@@ -75,12 +75,7 @@ class BlockOrder:
             ValueError: If a field is below 1, or a buffer holds ``2**32`` records or more.
         """
         for name in ("block_size", "blocks_per_buffer"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int | np.integer):
-                raise TypeError(f"{name} must be an integer, got {value!r}")
-            if value < 1:
-                raise ValueError(f"{name} must be at least 1, got {value}")
-            object.__setattr__(self, name, operator.index(value))
+            object.__setattr__(self, name, validate_positive_int(getattr(self, name), name))
         if self.buffer_size >> index_words.WORD_BITS:
             raise ValueError(
                 "block_size * blocks_per_buffer, the records of a buffer, must be below 2**32; "
@@ -93,7 +88,9 @@ class BlockOrder:
         return self.block_size * self.blocks_per_buffer
 
 
-def buffer_bytes(order: BlockOrder, length: int, record_bytes: int) -> int:
+def buffer_bytes(  # noqa: DOC502 - substrax.validation raises TypeError/ValueError
+    order: BlockOrder, length: int, record_bytes: int
+) -> int:
     """The page cache a run read from storage in ``order`` keeps resident: one buffer's records.
 
     A buffer's records are read while its blocks are resident, so a run holds about
@@ -111,11 +108,9 @@ def buffer_bytes(order: BlockOrder, length: int, record_bytes: int) -> int:
     Raises:
         ValueError: If ``length`` is below 1 or ``record_bytes`` is negative.
     """
-    if length < 1:
-        raise ValueError(f"length must be at least 1, got {length}")
-    if record_bytes < 0:
-        raise ValueError(f"record_bytes must be at least 0, got {record_bytes}")
-    return min(order.buffer_size, length) * record_bytes
+    validated_length = validate_positive_int(length, "length")
+    validated_record_bytes = validate_non_negative_int(record_bytes, "record_bytes")
+    return min(order.buffer_size, validated_length) * validated_record_bytes
 
 
 def order_positions(
