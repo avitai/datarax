@@ -16,7 +16,7 @@ import jax
 import numpy as np
 from jax.typing import ArrayLike
 from jaxtyping import PyTree
-from substrax.validation import validate_positive_int
+from substrax.validation import validate_non_negative_int, validate_positive_int
 
 from datarax.config.registry import register_component
 from datarax.core.block_order import BlockOrder
@@ -54,12 +54,17 @@ class MemorySourceConfig(StructuralConfig):
 
     def __post_init__(self) -> None:
         """Validate configuration after initialization."""
+        prefetch_size = validate_non_negative_int(self.prefetch_size, "prefetch_size")
         num_workers = validate_positive_int(self.num_workers, "num_workers")
+        object.__setattr__(self, "prefetch_size", prefetch_size)
         object.__setattr__(self, "num_workers", num_workers)
         if num_workers > 1 and self.shard_id is None:
             raise ValueError("shard_id is required when num_workers > 1")
-        if num_workers > 1 and self.shard_id is not None and self.shard_id >= num_workers:
-            raise ValueError(f"shard_id ({self.shard_id}) must be < num_workers ({num_workers})")
+        if self.shard_id is not None:
+            shard_id = validate_non_negative_int(self.shard_id, "shard_id")
+            object.__setattr__(self, "shard_id", shard_id)
+            if shard_id >= num_workers:
+                raise ValueError(f"shard_id ({shard_id}) must be < num_workers ({num_workers})")
 
         # Call parent validation
         super().__post_init__()

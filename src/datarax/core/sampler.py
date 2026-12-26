@@ -90,7 +90,7 @@ class SamplerModule[Index](StructuralModule):
             return None
         return [self.stream_name]
 
-    def __call__(self, n: int, *_args: Any, **_kwargs: Any) -> list[Index]:  # type: ignore[override]  # noqa: DOC502
+    def __call__(self, n: int, *_args: Any, **_kwargs: Any) -> list[Index]:  # type: ignore[override]  # noqa: DOC502 - substrax.validation raises TypeError and ValueError
         """Enhanced sampling interface with caching.
 
         Args:

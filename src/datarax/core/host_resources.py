@@ -58,7 +58,7 @@ class HostResources:
     worker_bytes: int | None = None
     shm_budget_bytes: int | None = None
 
-    def __post_init__(self) -> None:  # noqa: DOC503
+    def __post_init__(self) -> None:  # noqa: DOC503 - substrax.validation raises TypeError and ValueError
         """Refuse a budget, cap or footprint no plan can honour.
 
         Raises:

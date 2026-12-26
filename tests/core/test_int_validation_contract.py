@@ -338,15 +338,48 @@ def test_shuffle_sampler_config_dataset_size_uses_shared_non_negative_int_valida
         ShuffleSamplerConfig(dataset_size=-1)
 
 
-def test_memory_source_config_num_workers_uses_shared_positive_int_validator() -> None:
-    cfg = MemorySourceConfig(num_workers=np.int64(2), shard_id=0)  # type: ignore[arg-type]
+def test_memory_source_config_uses_shared_int_validators() -> None:
+    cfg = MemorySourceConfig(
+        num_workers=np.int64(2),  # type: ignore[arg-type]
+        shard_id=jnp.int32(1),  # type: ignore[arg-type]
+        prefetch_size=np.int64(4),  # type: ignore[arg-type]
+    )
     assert cfg.num_workers == 2 and type(cfg.num_workers) is int
+    assert cfg.shard_id == 1 and type(cfg.shard_id) is int
+    assert cfg.prefetch_size == 4 and type(cfg.prefetch_size) is int
+    assert MemorySourceConfig(num_workers=2, shard_id=0).shard_id == 0
+    assert MemorySourceConfig(num_workers=1, shard_id=0).shard_id == 0
+    assert MemorySourceConfig(prefetch_size=0).prefetch_size == 0
+    five_records = {"x": np.arange(5, dtype=np.int32)}
+    shard0_src = MemorySource(MemorySourceConfig(num_workers=2, shard_id=0), five_records)
+    shard1_src = MemorySource(MemorySourceConfig(num_workers=2, shard_id=1), five_records)
+    assert [int(rec["x"]) for rec in shard0_src] == [0, 2, 4]
+    assert [int(rec["x"]) for rec in shard1_src] == [1, 3]
+
     with pytest.raises(TypeError, match="num_workers must be an integer, not bool"):
         MemorySourceConfig(num_workers=True)
     with pytest.raises(TypeError, match="num_workers must be an integer"):
         MemorySourceConfig(num_workers=2.5)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="num_workers must be a positive integer >= 1"):
         MemorySourceConfig(num_workers=0)
+
+    with pytest.raises(ValueError, match="shard_id must be a non-negative integer >= 0"):
+        MemorySourceConfig(num_workers=2, shard_id=-1)
+    with pytest.raises(TypeError, match="shard_id must be an integer, not bool"):
+        MemorySourceConfig(num_workers=2, shard_id=True)
+    with pytest.raises(TypeError, match="shard_id must be an integer"):
+        MemorySourceConfig(num_workers=2, shard_id=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="shard_id \\(3\\) must be < num_workers \\(1\\)"):
+        MemorySourceConfig(num_workers=1, shard_id=3)
+    with pytest.raises(ValueError, match="shard_id \\(2\\) must be < num_workers \\(2\\)"):
+        MemorySourceConfig(num_workers=2, shard_id=2)
+
+    with pytest.raises(ValueError, match="prefetch_size must be a non-negative integer >= 0"):
+        MemorySourceConfig(prefetch_size=-3)
+    with pytest.raises(TypeError, match="prefetch_size must be an integer, not bool"):
+        MemorySourceConfig(prefetch_size=True)
+    with pytest.raises(TypeError, match="prefetch_size must be an integer"):
+        MemorySourceConfig(prefetch_size=1.5)  # type: ignore[arg-type]
 
 
 def test_disk_column_offset_uses_shared_non_negative_int_validator() -> None:

@@ -673,7 +673,7 @@ class HostStage:
         self._finalizer = weakref.finalize(token, _close_run, self._run_iterator)
         return token
 
-    def batches(  # noqa: DOC503
+    def batches(  # noqa: DOC503 - substrax.validation raises TypeError and ValueError
         self,
         pipeline: Any,
         *,

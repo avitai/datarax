@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PatchDropoutOperatorConfig`, `EpochPlan`, `HostStage.batches`, `materialize`,
   `validate_sampler_bounds`, `BufferSamplerConfig`, `ShuffleSamplerConfig`,
   `SlidingWindowSamplerConfig`, `temporal_split`, `StreamingSourceConfigBase`,
-  `MemorySourceConfig`, `DiskColumn`, `StreamBatches`, and `multirate_align`) with
+  `MemorySourceConfig` (including `shard_id` and `prefetch_size`, matching Grain's
+  `ShardOptions` check that `0 <= shard_id < num_workers` for every `num_workers`),
+  `DiskColumn`, `StreamBatches`, and `multirate_align`) with
   `substrax.validation.validate_positive_int` and `validate_non_negative_int`, accepting PEP 357
   `__index__` scalars (coerced to plain `int`), refusing `bool` with `TypeError`, and raising
   the shared `substrax.validation` messages (#154).
