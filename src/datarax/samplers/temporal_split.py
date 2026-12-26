@@ -27,19 +27,10 @@ from dataclasses import dataclass
 from substrax.validation import validate_non_negative_int, validate_positive_int
 
 
-def _validate_geometry(n_steps: int, win: int, step: int, purge: int) -> None:
-    """Validate integer window geometry and purge gap bounds."""
-    if win < 1:
-        msg = f"window_size must be >= 1, got {win}"
-        raise ValueError(msg)
-    if step < 1:
-        msg = f"stride must be >= 1, got {step}"
-        raise ValueError(msg)
+def _validate_geometry(n_steps: int, win: int) -> None:
+    """Validate that the series can hold at least one window."""
     if n_steps < win:
         msg = f"series of length {n_steps} cannot hold a window of size {win}"
-        raise ValueError(msg)
-    if purge < 0:
-        msg = f"gap must be non-negative, got {purge}"
         raise ValueError(msg)
 
 
@@ -201,7 +192,7 @@ def temporal_split(  # noqa: DOC503 - substrax.validation raises TypeError/Value
     win = validate_positive_int(window_size, "window_size")
     step = validate_positive_int(stride, "stride")
     purge = validate_non_negative_int(gap, "gap")
-    _validate_geometry(n_steps, win, step, purge)
+    _validate_geometry(n_steps, win)
     _validate_fractions(validation_fraction, test_fraction)
 
     test_start = n_steps - int(round(n_steps * test_fraction))

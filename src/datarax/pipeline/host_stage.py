@@ -50,6 +50,7 @@ import grain
 import jax
 import numpy as np
 from jax.sharding import NamedSharding
+from substrax.validation import validate_positive_int
 
 from datarax.core import batch_ops
 from datarax.core.data_source import (
@@ -672,7 +673,7 @@ class HostStage:
         self._finalizer = weakref.finalize(token, _close_run, self._run_iterator)
         return token
 
-    def batches(
+    def batches(  # noqa: DOC503
         self,
         pipeline: Any,
         *,
@@ -692,14 +693,14 @@ class HostStage:
             The units, each a batch or a ``(batch, provenance)`` pair.
 
         Raises:
+            TypeError: If ``chunk`` is a ``bool`` or does not implement ``__index__``.
             ValueError: If ``chunk`` is below 1, or a chunk would hold more than
                 ``max_chunk_bytes``.
         """
-        size = 1 if chunk is None else chunk
-        if size < 1:
-            raise ValueError(f"a chunk holds at least one batch; got chunk={chunk}")
+        validated_chunk = None if chunk is None else validate_positive_int(chunk, "chunk")
+        size = 1 if validated_chunk is None else validated_chunk
         source = pipeline.source
-        if chunk is not None and max_chunk_bytes is not None:
+        if validated_chunk is not None and max_chunk_bytes is not None:
             batch_bytes = _batch_bytes(source, pipeline.batch_size)
             if size * batch_bytes > max_chunk_bytes:
                 raise ValueError(
@@ -710,18 +711,20 @@ class HostStage:
         # read threads and worker processes do not inherit) and by its plan, which holds its read
         # options and its depth on the placement's platform; a change of any opens a new run.
         settings = JaxSettings.current()
-        reads = self.plan(pipeline, chunk)
+        reads = self.plan(pipeline, validated_chunk)
         options = (
             id(source),
             pipeline.epoch_plan,
             pipeline.shuffle,
-            chunk,
+            validated_chunk,
             with_provenance,
             settings,
             reads,
             pipeline.sharding,
         )
-        token = self._run_token(pipeline, options, chunk, with_provenance, reads, settings)
+        token = self._run_token(
+            pipeline, options, validated_chunk, with_provenance, reads, settings
+        )
         _RUN_HOLDERS[pipeline] = token
         return cast(
             Iterator[Batch] | Iterator[tuple[Batch, Provenance]],

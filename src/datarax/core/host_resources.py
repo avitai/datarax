@@ -15,6 +15,8 @@ import dataclasses
 import os
 from typing import Any, Protocol, runtime_checkable
 
+from substrax.validation import validate_non_negative_int, validate_positive_int
+
 from datarax.core.block_order import BlockOrder
 
 
@@ -56,27 +58,34 @@ class HostResources:
     worker_bytes: int | None = None
     shm_budget_bytes: int | None = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: DOC503
         """Refuse a budget, cap or footprint no plan can honour.
 
         Raises:
+            TypeError: If any integer field is a ``bool`` or does not implement ``__index__``.
             ValueError: If the budget is below one byte, the cap below one or above the CPUs
                 available, ``worker_bytes`` negative, or ``shm_budget_bytes`` below one byte.
         """
-        if self.ram_budget_bytes < 1:
-            raise ValueError(f"ram_budget_bytes is at least 1; got {self.ram_budget_bytes}")
-        if self.max_workers < 1:
-            raise ValueError(f"max_workers is at least 1; got {self.max_workers}")
+        ram_budget = validate_positive_int(self.ram_budget_bytes, "ram_budget_bytes")
+        max_workers = validate_positive_int(self.max_workers, "max_workers")
+        object.__setattr__(self, "ram_budget_bytes", ram_budget)
+        object.__setattr__(self, "max_workers", max_workers)
         cpus = available_cpus()
-        if self.max_workers > cpus:
+        if max_workers > cpus:
             raise ValueError(
-                f"max_workers={self.max_workers} is above the {cpus} CPUs this process may run "
+                f"max_workers={max_workers} is above the {cpus} CPUs this process may run "
                 "on: a worker or thread past them only waits for a CPU"
             )
-        if self.worker_bytes is not None and self.worker_bytes < 0:
-            raise ValueError(f"worker_bytes is at least 0; got {self.worker_bytes}")
-        if self.shm_budget_bytes is not None and self.shm_budget_bytes < 1:
-            raise ValueError(f"shm_budget_bytes is at least 1; got {self.shm_budget_bytes}")
+        if self.worker_bytes is not None:
+            object.__setattr__(
+                self, "worker_bytes", validate_non_negative_int(self.worker_bytes, "worker_bytes")
+            )
+        if self.shm_budget_bytes is not None:
+            object.__setattr__(
+                self,
+                "shm_budget_bytes",
+                validate_positive_int(self.shm_budget_bytes, "shm_budget_bytes"),
+            )
 
 
 @runtime_checkable

@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from flax import nnx
+from substrax.validation import validate_non_negative_int
 
 from datarax.core.config import SamplerConfig
 from datarax.core.structural import StructuralModule
@@ -89,7 +90,7 @@ class SamplerModule[Index](StructuralModule):
             return None
         return [self.stream_name]
 
-    def __call__(self, n: int, *_args: Any, **_kwargs: Any) -> list[Index]:  # type: ignore[override]
+    def __call__(self, n: int, *_args: Any, **_kwargs: Any) -> list[Index]:  # type: ignore[override]  # noqa: DOC502
         """Enhanced sampling interface with caching.
 
         Args:
@@ -101,11 +102,10 @@ class SamplerModule[Index](StructuralModule):
             A list of sampled indices.
 
         Raises:
+            TypeError: If ``n`` is a ``bool`` or does not implement ``__index__``.
             ValueError: If ``n`` is negative.
         """
-        # Validate input
-        if n < 0:
-            raise ValueError(f"Number of samples must be non-negative, got {n}")
+        n = validate_non_negative_int(n, "n")
 
         # Handle empty sampling
         if n == 0:
