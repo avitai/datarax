@@ -751,7 +751,7 @@ wheels = [
 
 [[package]]
 name = "datarax"
-version = "0.1.29"
+version = "0.1.30"
 source = { editable = "." }
 dependencies = [
     { name = "array-record" },
@@ -1164,8 +1164,8 @@ requires-dist = [
     { name = "importlib-resources", marker = "extra == 'data'", specifier = ">=5.0" },
     { name = "interrogate", marker = "extra == 'dev'", specifier = ">=1.5" },
     { name = "ipykernel", marker = "extra == 'dev'", specifier = ">=6.29.5" },
-    { name = "jax", specifier = ">=0.12.1" },
-    { name = "jax", extras = ["cuda12"], marker = "sys_platform == 'linux' and extra == 'cuda12'", specifier = ">=0.12.1" },
+    { name = "jax", specifier = ">=0.12.1,<0.12.2" },
+    { name = "jax", extras = ["cuda12"], marker = "sys_platform == 'linux' and extra == 'cuda12'", specifier = ">=0.12.1,<0.12.2" },
     { name = "jax-dataloader", marker = "extra == 'benchmark'", specifier = ">=0.1" },
     { name = "jax-metal", marker = "sys_platform == 'darwin' and extra == 'metal'", specifier = ">=0.1.0" },
     { name = "jaxtyping", specifier = ">=0.2.20" },
