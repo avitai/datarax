@@ -30,7 +30,9 @@ dependencies = [
   # (jax.experimental.hijax has no HiPrimitive), so the flax floor is the first release
   # that imports on every jax this floor admits.
   "flax>=0.12.10",
-  "jax>=0.12.1",
+  # Aligns with the substrax/calibrax/artifex jax 0.12.1 stack; capped below 0.12.2 until a
+  # flax release ships commit b3243f77 for google/flax#5709 (tracked in avitai/substrax#186).
+  "jax>=0.12.1,<0.12.2",
   "jaxtyping>=0.2.20",
   "lazy-loader>=0.5", # datarax.sources exports its optional integrations from __init__.pyi
   # 0.2.8 removed optax's module-level jax.config.update("jax_pmap_shmap_merge");
@@ -50,7 +52,7 @@ license = {file = "LICENSE"}
 name = "datarax"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
-version = "0.1.29"
+version = "0.1.30"
 
 [project.optional-dependencies]
 # Platform-specific installation:
@@ -104,7 +106,9 @@ cuda12 = [
   # cuda13); JAX publishes no `gpu` extra, and this package also ships `metal`, which is a
   # GPU too. No jaxlib line: every jax cuda extra already requires jaxlib<=X,>=X at its own
   # version, so restating it here only creates a second place for the two to disagree.
-  "jax[cuda12]>=0.12.1; sys_platform == 'linux'"
+  # Capped below 0.12.2 until a flax release ships commit b3243f77 for google/flax#5709
+  # (tracked in avitai/substrax#186).
+  "jax[cuda12]>=0.12.1,<0.12.2; sys_platform == 'linux'"
 ]
 data = [
   # Data loading and processing dependencies

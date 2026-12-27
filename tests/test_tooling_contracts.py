@@ -927,13 +927,18 @@ def test_the_release_workflow_matches_stack_conventions() -> None:
     check_uses = [str(step.get("uses", "")) for step in check_release["steps"]]
     assert CHECK_RELEASE_ACTION in check_uses
     assert check_release["needs"] == "build"
-    assert publish["jobs"]["create-github-release"]["needs"] == "check-release"
+    assert set(publish["jobs"]["create-github-release"]["needs"]) == {
+        "check-release",
+        "verify-fresh-install",
+    }
     assert set(publish["jobs"]["publish-pypi"]["needs"]) == {
         "build",
         "check-release",
+        "verify-fresh-install",
         "create-github-release",
     }
     assert "needs.check-release.result == 'success'" in publish["jobs"]["publish-pypi"]["if"]
+    assert "needs.verify-fresh-install.result == 'success'" in publish["jobs"]["publish-pypi"]["if"]
     expected_dispatch = (
         "gh workflow run publish.yml --ref vX.Y.Z -f target=github-release -f version_tag=vX.Y.Z"
     )
@@ -1304,3 +1309,37 @@ def test_upstream_compat_workflow_bypasses_cooldown_and_tests_fresh_wheel() -> N
     for job_name in ("fresh-pypi-install", "latest-grain-orbax"):
         runs = "\n".join(step.get("run", "") for step in jobs[job_name]["steps"])
         assert "--exclude-newer false" in runs
+
+
+def test_publish_workflow_verifies_unlocked_fresh_wheel_install() -> None:
+    """Publish must test the built wheel in an isolated, lockfile-free environment before upload."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/publish.yml").read_text())
+    jobs = workflow["jobs"]
+    verify = jobs["verify-fresh-install"]
+
+    needs_verify = verify["needs"]
+    assert ({needs_verify} if isinstance(needs_verify, str) else set(needs_verify)) == {"build"}
+    assert not any(step.get("uses", "").startswith("actions/checkout@") for step in verify["steps"])
+    run_scripts = "\n".join(step.get("run", "") for step in verify["steps"])
+    assert "uv run --isolated --no-project --no-config" in run_scripts
+    assert "import datarax" in run_scripts
+    assert "from flax import nnx" in run_scripts
+
+    for downstream in ("create-github-release", "publish-testpypi", "publish-pypi"):
+        raw_needs = jobs[downstream]["needs"]
+        downstream_needs = {raw_needs} if isinstance(raw_needs, str) else set(raw_needs)
+        assert "verify-fresh-install" in downstream_needs, downstream
+
+
+def test_jax_dependency_is_capped_below_0_12_2_until_flax_fix_ships() -> None:
+    """Core jax and cuda12 extra cap jax below 0.12.2 (avitai/substrax#186, google/flax#5709)."""
+    config = _pyproject()
+    base = {Requirement(d).name: Requirement(d) for d in config["project"]["dependencies"]}
+    assert "jaxlib" not in base, "datarax relies on jax's own jaxlib pin"
+    assert base["jax"].specifier.contains("0.12.1")
+    assert not base["jax"].specifier.contains("0.12.2")
+
+    cuda12 = _extra_requirements(config, "cuda12")
+    assert "jaxlib" not in cuda12
+    assert cuda12["jax"].specifier.contains("0.12.1")
+    assert not cuda12["jax"].specifier.contains("0.12.2")

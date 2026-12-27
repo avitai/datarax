@@ -64,6 +64,37 @@ jobs:
           name: python-package-distributions
           path: dist/
 
+  verify-fresh-install:
+    name: Verify unlocked wheel fresh install
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: "0.13.4"
+          enable-cache: false
+          prune-cache: true
+
+      - name: Install wheel without lockfile and verify imports
+        run: |
+          set -euo pipefail
+          wheel=$(ls dist/*.whl)
+          uv run --isolated --no-project --no-config --python 3.12 --with "${wheel}" \
+            python -c "import datarax; from flax import nnx; print(datarax.__file__)"
+
   # A release must run from the tag v<version> of the distributions built above; a manual
   # github-release dispatch also names that exact tag. TestPyPI trials may run from any ref.
   check-release:
@@ -90,7 +121,9 @@ jobs:
 
   create-github-release:
     name: Create GitHub Release
-    needs: check-release
+    needs:
+      - check-release
+      - verify-fresh-install
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'github-release'
 
@@ -106,7 +139,9 @@ jobs:
 
   publish-testpypi:
     name: Publish to TestPyPI
-    needs: build
+    needs:
+      - build
+      - verify-fresh-install
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.target == 'testpypi'
 
@@ -136,12 +171,14 @@ jobs:
     needs:
       - build
       - check-release
+      - verify-fresh-install
       - create-github-release
     runs-on: ubuntu-latest
     if: |
       always() &&
       needs.build.result == 'success' &&
       needs.check-release.result == 'success' &&
+      needs.verify-fresh-install.result == 'success' &&
       (
         needs.create-github-release.result == 'success' ||
         needs.create-github-release.result == 'skipped'
