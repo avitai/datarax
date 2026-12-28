@@ -391,7 +391,7 @@ wheels = [
 
 [[package]]
 name = "calibrax"
-version = "0.1.41"
+version = "0.1.42"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -406,9 +406,9 @@ dependencies = [
     { name = "scipy" },
     { name = "substrax" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8f/c8/023641b06a6abc5dbc0b51232dce575495c1468134ad5c9875582310c4ca/calibrax-0.1.41.tar.gz", hash = "sha256:44477e5e093f81afb78a70aea613e92d09f3dd89d3e38a5d3c803f94a4403461", size = 380631, upload-time = "2026-12-26T21:08:25.532Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/9d/e24cebbe21ab128d964b52a100b6281015ce74d320ba6ef4db97f2425c37/calibrax-0.1.42.tar.gz", hash = "sha256:57def3d26411b547c6e71c5d897a59787ec3a9550a6e677de31421743773a4bb", size = 385308, upload-time = "2026-12-28T00:01:29.883Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/ca/8d27d13bc46dca13408c165f102fc169f6ff41309e6c362cf5643a8a9fff/calibrax-0.1.41-py3-none-any.whl", hash = "sha256:069ed663c58b9300494084d99c32aa9be0ecbb20e67a96e5e247a8a3ea04e67f", size = 456497, upload-time = "2026-12-26T21:08:23.938Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/6b/be1c68baaeb6555ab2b6fab21597714bb6c2c09c790ac2f11da1010ea9b8/calibrax-0.1.42-py3-none-any.whl", hash = "sha256:2568170c7a317cfc61eb0f6e8b2589f2b6b83fa81b6b1163eb3a7ac847250ce1", size = 461020, upload-time = "2026-12-28T00:01:27.776Z" },
 ]
 
 [package.optional-dependencies]
@@ -751,7 +751,7 @@ wheels = [
 
 [[package]]
 name = "datarax"
-version = "0.1.30"
+version = "0.1.31"
 source = { editable = "." }
 dependencies = [
     { name = "array-record" },
@@ -1133,8 +1133,8 @@ requires-dist = [
     { name = "bandit", extras = ["toml"], marker = "extra == 'dev'", specifier = ">=1.8.0" },
     { name = "beartype", marker = "extra == 'test'", specifier = ">=0.14.1" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.0.3" },
-    { name = "calibrax", specifier = ">=0.1.41,<0.1.42" },
-    { name = "calibrax", extras = ["wandb"], marker = "extra == 'wandb'", specifier = ">=0.1.41,<0.1.42" },
+    { name = "calibrax", specifier = ">=0.1.42,<0.1.43" },
+    { name = "calibrax", extras = ["wandb"], marker = "extra == 'wandb'", specifier = ">=0.1.42,<0.1.43" },
     { name = "click", marker = "extra == 'benchmark'", specifier = ">=8.1" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7" },
     { name = "coverage", marker = "extra == 'test'", specifier = ">=7" },

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.31] - 2026-12-27
+
+### Changed
+
+- Dependencies: raised `calibrax` range to `>=0.1.42,<0.1.43` (and `calibrax[wandb]>=0.1.42,<0.1.43`
+  in the `wandb` extra) and relocked `uv.lock`.
+
 ## [0.1.30] - 2026-12-27
 
 ### Changed
