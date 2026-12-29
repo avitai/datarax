@@ -1,12 +1,14 @@
 """The memory this process occupies, now and at its peak, as a RAM budget counts it.
 
-Linux reads the resident size. On macOS the resident size leaves out the pages the memory
-compressor holds, which still occupy RAM, so a budget would count less than the process uses;
-macOS reads the physical footprint instead, Apple's own accounting of a process's memory
-(``ri_phys_footprint`` and ``ri_lifetime_max_phys_footprint`` from libproc's
-``proc_pid_rusage``). No released psutil reads it: psutil adds it in 8.0 (``memory_extras()``),
-whose ``proc.c`` this reading follows, so it goes through ctypes with xnu's ``rusage_info_v4``
-(``bsd/sys/resource.h``) until then.
+Linux reads the resident size (``psutil.Process().memory_info().rss``) for current memory and
+``VmHWM`` from ``/proc/self/status`` for peak memory (belonging to the memory map, so it resets at
+``execve`` instead of inheriting the parent process's ``ru_maxrss``, following psutil's development
+``_pslinux.py``). On macOS the resident size leaves out the pages the memory compressor holds,
+which still occupy RAM, so a budget would count less than the process uses; macOS reads the
+physical footprint instead, Apple's own accounting of a process's memory (``ri_phys_footprint`` and
+``ri_lifetime_max_phys_footprint`` from libproc's ``proc_pid_rusage``). No released psutil reads
+it: psutil adds it in 8.0 (``memory_extras()``), whose ``proc.c`` this reading follows, so it goes
+through ctypes with xnu's ``rusage_info_v4`` (``bsd/sys/resource.h``) until then.
 """
 
 from __future__ import annotations
@@ -14,14 +16,15 @@ from __future__ import annotations
 import ctypes
 import functools
 import os
-import resource
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import psutil
 
 
+_PROC_STATUS_PATH = Path("/proc/self/status")
 _RUSAGE_INFO_V4 = 4
 
 _V4_FIELDS = (
@@ -80,16 +83,40 @@ def current_bytes() -> int:
     return psutil.Process().memory_info().rss
 
 
-def peak_bytes() -> int:
+def _linux_peak_bytes() -> int:
+    """Read this process's peak resident size (``VmHWM``) from ``/proc/self/status`` in bytes.
+
+    Returns:
+        The high-water mark in bytes.
+
+    Raises:
+        RuntimeError: If ``VmHWM`` is missing from the status file or uses an unexpected unit.
+    """
+    for line in _PROC_STATUS_PATH.read_text(encoding="utf-8").splitlines():
+        if line.startswith("VmHWM:"):
+            parts = line.split()
+            if len(parts) < 3 or parts[2] != "kB":
+                raise RuntimeError(f"unexpected VmHWM line in {_PROC_STATUS_PATH}: {line!r}")
+            return int(parts[1]) * 1024
+    raise RuntimeError(f"VmHWM not found in {_PROC_STATUS_PATH}")
+
+
+def peak_bytes() -> int:  # noqa: DOC502  # raised by _linux_peak_bytes and _rusage
     """The most memory this process has occupied.
 
     Returns:
-        The peak resident size (``ru_maxrss``, which Linux reports in KiB); on macOS the lifetime
-        maximum of the physical footprint.
+        On Linux, ``VmHWM`` from ``/proc/self/status`` in bytes (which belongs to this process's
+        memory map and starts fresh at ``execve``); on macOS, ``ri_lifetime_max_phys_footprint``
+        from ``proc_pid_rusage``.
+
+    Raises:
+        RuntimeError: On Linux if ``VmHWM`` is missing or malformed in ``/proc/self/status``.
+        OSError: On macOS if ``proc_pid_rusage`` fails, or on Linux if ``/proc/self/status``
+            cannot be read.
     """
     if sys.platform == "darwin":
         return int(_rusage().ri_lifetime_max_phys_footprint)
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    return _linux_peak_bytes()
 
 
 def _rusage() -> _RusageInfoV4:
