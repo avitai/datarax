@@ -352,8 +352,8 @@ def test_long_running_examples_never_download_the_datasets() -> None:
     """The example tier reads the prepared datasets: the cache, else this run's artifact.
 
     CIFAR-10 comes from a host the runners fetch at 13-16 s per MiB, so an example must not
-    download it inside its time budget. A cache save can fail ("Unable to reserve cache"),
-    so on a miss the dataset job also hands its result to the example tier as an artifact.
+    download it inside its time budget. A cache save can fail or be evicted mid-run, so the
+    dataset job uploads its result as an artifact on every run, including after a cache hit.
     """
     jobs = _jobs()
     prepare = jobs[DATASET_JOB]
@@ -371,7 +371,7 @@ def test_long_running_examples_never_download_the_datasets() -> None:
     assert restored["with"]["path"] == saved["with"]["path"]
     assert "scripts/prepare_example_datasets.py" in prepare_commands
     assert "scripts/prepare_example_datasets.py" not in long_running_commands
-    assert uploaded["if"] == f"steps.{saved['id']}.outputs.cache-hit != 'true'"
+    assert "if" not in uploaded
     assert uploaded["with"]["path"] == saved["with"]["path"]
     assert uploaded["with"]["name"] == downloaded["with"]["name"] == DATASET_ARTIFACT
     assert downloaded["if"] == f"steps.{restored['id']}.outputs.cache-hit != 'true'"
@@ -408,6 +408,33 @@ def test_every_uv_cache_is_pruned_before_it_is_saved() -> None:
                     unpruned.append(f"{workflow_path.name}:{job_name}")
 
     assert unpruned == [], f"setup-uv steps saving an unpruned cache: {unpruned}"
+
+
+def test_every_setup_uv_step_pins_version() -> None:
+    """Every setup-uv step pins an explicit uv version and avoids broken 0.14.0 pruning.
+
+    In uv 0.14.0, ``uv cache prune --ci`` retains wheel files linked by the active venv
+    (astral-sh/uv#24194), producing ~3.7 GiB caches that evict the prepared dataset cache
+    mid-run. Pinning ``version`` prevents an unpinned step from floating onto 0.14.0.
+    """
+    bad = []
+    for workflow_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        for job_name, job in (
+            (yaml.safe_load(workflow_path.read_text()) or {}).get("jobs", {}).items()
+        ):
+            for step in job.get("steps", []):
+                if not str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                    continue
+                step_with = step.get("with") or {}
+                version = step_with.get("version")
+                if (
+                    not isinstance(version, str)
+                    or not version.strip()
+                    or version.strip() == "0.14.0"
+                ):
+                    bad.append(f"{workflow_path.name}:{job_name} (version={version!r})")
+
+    assert bad == [], f"setup-uv steps missing a pinned safe version: {bad}"
 
 
 def coverage_floor_violations(workflow: dict, pyproject: dict) -> list[str]:

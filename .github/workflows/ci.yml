@@ -56,6 +56,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "lint"
@@ -104,6 +105,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "examples"
@@ -158,6 +160,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "unit-${{ matrix.python-version }}"
@@ -234,6 +237,7 @@ jobs:
         if: steps.datasets.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "long-running"
@@ -248,10 +252,9 @@ jobs:
         if: steps.datasets.outputs.cache-hit != 'true'
         run: uv run python scripts/prepare_example_datasets.py
 
-      # A cache save can fail ("Unable to reserve cache"), and then nothing would reach the
-      # example tier; this run's artifact carries the datasets to it whatever the save did.
+      # A cache save can fail or be evicted mid-run; uploading the artifact on every run (including
+      # cache hits) ensures shards and failed-job reruns always have the prepared datasets.
       - name: Hand the prepared datasets to this run
-        if: steps.datasets.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: example-datasets
@@ -288,6 +291,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "long-running"
@@ -321,8 +325,8 @@ jobs:
             ~/.keras/datasets
           key: example-datasets-array_record-${{ hashFiles('scripts/prepare_example_datasets.py') }}
 
-      # Present whenever prepare_example_datasets missed the cache; absent otherwise, and then
-      # this step fails rather than letting an example download the datasets.
+      # Always uploaded by prepare_example_datasets; downloaded on a cache miss (including mid-run
+      # eviction or failed-job reruns) rather than letting an example download the datasets.
       - name: Take the datasets this run prepared
         if: steps.datasets.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
@@ -386,6 +390,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "integration"
@@ -438,6 +443,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "e2e"
@@ -497,6 +503,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "perf"
@@ -541,6 +548,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
+          version: "0.13.4"
           prune-cache: true
           enable-cache: true
           cache-suffix: "coverage"
