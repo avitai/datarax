@@ -376,8 +376,9 @@ def peak_process_bytes() -> int:
     """The most memory this process has occupied, in bytes.
 
     Returns:
-        :func:`~datarax.core.process_memory.peak_bytes`: the peak resident size, or on macOS the
-        lifetime maximum of the physical footprint.
+        :func:`~datarax.core.process_memory.peak_bytes`: ``VmHWM`` from ``/proc/self/status`` on
+        Linux (resetting at ``execve``), or ``ri_lifetime_max_phys_footprint`` from
+        ``proc_pid_rusage`` on macOS.
     """
     return process_memory.peak_bytes()
 
@@ -398,11 +399,13 @@ def _probe(payload: bytes, settings: JaxSettings, report: Any) -> None:
 def probe_worker_bytes(read: Callable[[], Any], *, settings: JaxSettings) -> int:
     """A worker's own memory ``F``: one spawned worker set up as the run's reads one unit.
 
-    The probe's peak memory (:func:`peak_process_bytes`) holds the interpreter, the imports,
-    JAX's CPU runtime, the unpickled read, its naming compile and one unit's read. Linux's
-    resident size counts pages shared with other processes too (the libraries' code), so there it
-    errs toward fewer workers; macOS's footprint counts dirty and compressed pages, not clean ones
-    such as those. It costs one worker start.
+    The probe's peak memory (:func:`peak_process_bytes`: ``VmHWM`` from ``/proc/self/status`` on
+    Linux, which resets at ``execve`` and excludes the parent's memory, or
+    ``ri_lifetime_max_phys_footprint`` from ``proc_pid_rusage`` on macOS) holds the interpreter,
+    the imports, JAX's CPU runtime, the unpickled read, its naming compile and one unit's read.
+    Linux's resident size counts pages shared with other processes too (the libraries' code), so
+    there it errs toward fewer workers; macOS's footprint counts dirty and compressed pages, not
+    clean ones such as those. It costs one worker start.
 
     Args:
         read: Reads one unit of the run when called; it pickles.

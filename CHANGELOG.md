@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `datarax.core.process_memory`: read Linux peak memory from `VmHWM` in `/proc/self/status`
+  (raising `RuntimeError` if missing instead of falling back to `ru_maxrss`), so spawned probe
+  workers under `probe_worker_bytes` do not inherit the training process's own `ru_maxrss` across
+  `execve`, and documented the source on `peak_bytes`, `peak_process_bytes`, and
+  `probe_worker_bytes` (#160).
 - `.github/workflows/`: pinned `version: "0.13.4"` on every `astral-sh/setup-uv` step that lacked a
   version (avoiding `uv 0.14.0` cache pruning retention under `astral-sh/uv#24194`) and uploaded
   the `example-datasets` artifact on every `prepare_example_datasets` run, including cache hits
