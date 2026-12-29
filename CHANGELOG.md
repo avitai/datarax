@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `.github/workflows/`: pinned `version: "0.13.4"` on every `astral-sh/setup-uv` step that lacked a
+  version (avoiding `uv 0.14.0` cache pruning retention under `astral-sh/uv#24194`) and uploaded
+  the `example-datasets` artifact on every `prepare_example_datasets` run, including cache hits
+  (#162).
+
 ## [0.1.31] - 2026-12-27
 
 ### Changed
