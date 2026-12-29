@@ -387,6 +387,21 @@ def test_main_keeps_the_dataset_cache_pull_requests_restore() -> None:
     assert not _consults_the_gate(_jobs()[DATASET_JOB])
 
 
+_EXACT_UV_VERSION = re.compile(r"\d+\.\d+\.\d+")
+
+
+def _setup_uv_steps() -> list[tuple[str, dict]]:
+    """Return ``(workflow:job, with_mapping)`` for every ``astral-sh/setup-uv`` step."""
+    found: list[tuple[str, dict]] = []
+    for workflow_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        jobs = (yaml.safe_load(workflow_path.read_text()) or {}).get("jobs", {})
+        for job_name, job in jobs.items():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                    found.append((f"{workflow_path.name}:{job_name}", step.get("with") or {}))
+    return found
+
+
 def test_every_uv_cache_is_pruned_before_it_is_saved() -> None:
     """A saved uv cache holds only what uv built, not the wheels it downloaded.
 
@@ -395,46 +410,31 @@ def test_every_uv_cache_is_pruned_before_it_is_saved() -> None:
     recently used entry, which is the prepared dataset cache the example tier fails without.
     setup-uv prunes only when asked (``prune-cache`` defaults to false from v9).
     """
-    unpruned = []
-    for workflow_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
-        for job_name, job in yaml.safe_load(workflow_path.read_text())["jobs"].items():
-            for step in job.get("steps", []):
-                if not str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
-                    continue
-                step_with = step.get("with") or {}
-                if step_with.get("enable-cache") is False:
-                    continue
-                if step_with.get("prune-cache") is not True:
-                    unpruned.append(f"{workflow_path.name}:{job_name}")
-
+    unpruned = [
+        location
+        for location, step_with in _setup_uv_steps()
+        if step_with.get("enable-cache") is not False and step_with.get("prune-cache") is not True
+    ]
     assert unpruned == [], f"setup-uv steps saving an unpruned cache: {unpruned}"
 
 
 def test_every_setup_uv_step_pins_version() -> None:
-    """Every setup-uv step pins an explicit uv version and avoids broken 0.14.0 pruning.
+    """Every setup-uv step pins an exact X.Y.Z uv version and avoids broken 0.14.0 pruning.
 
     In uv 0.14.0, ``uv cache prune --ci`` retains wheel files linked by the active venv
     (astral-sh/uv#24194), producing ~3.7 GiB caches that evict the prepared dataset cache
-    mid-run. Pinning ``version`` prevents an unpinned step from floating onto 0.14.0.
+    mid-run. Pinning an exact ``X.Y.Z`` ``version`` prevents floating onto 0.14.0.
     """
-    bad = []
-    for workflow_path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
-        for job_name, job in (
-            (yaml.safe_load(workflow_path.read_text()) or {}).get("jobs", {}).items()
-        ):
-            for step in job.get("steps", []):
-                if not str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
-                    continue
-                step_with = step.get("with") or {}
-                version = step_with.get("version")
-                if (
-                    not isinstance(version, str)
-                    or not version.strip()
-                    or version.strip() == "0.14.0"
-                ):
-                    bad.append(f"{workflow_path.name}:{job_name} (version={version!r})")
-
-    assert bad == [], f"setup-uv steps missing a pinned safe version: {bad}"
+    steps = _setup_uv_steps()
+    assert steps, "expected at least one astral-sh/setup-uv step in workflows"
+    bad = [
+        f"{location} (version={step_with.get('version')!r})"
+        for location, step_with in steps
+        if not isinstance(step_with.get("version"), str)
+        or _EXACT_UV_VERSION.fullmatch(step_with["version"]) is None
+        or step_with["version"] == "0.14.0"
+    ]
+    assert bad == [], f"setup-uv steps missing a pinned safe X.Y.Z version: {bad}"
 
 
 def coverage_floor_violations(workflow: dict, pyproject: dict) -> list[str]:
