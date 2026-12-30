@@ -82,7 +82,7 @@ benchmark = [
   "litdata>=0.2", # Lightning LitData — cloud streaming
   "ray[data]>=2.57.0", # Ray Data — distributed actor-based (>=2.57.0 for CVE-2026-126195)
   "datasets>=2.21", # Hugging Face Datasets (>=2.21 for pyarrow 15+ compat)
-  "pyarrow>=21", # >=21 for pa.json_ (datasets 4+) and macOS-14 arm64 wheel stability
+  "pyarrow>=26.0.1", # >=26.0.1 fixes PYSEC-2026-4322 (GHSA-9v8h-qqgm-4m35); includes pa.json_ and macOS-14 arm64 wheel stability
   "deeplake>=4.0", # Deep Lake — AI database
   # Benchmark infrastructure
   "matplotlib>=3.8", # Plotting for benchmark reports
@@ -119,7 +119,7 @@ data = [
   "protobuf>=6.31.1", # tensorflow-metadata 1.21 is generated for 6.31.1; protobuf 5 fails its import
   "google-crc32c>=1.8", # TFRecord frame CRC32C checks of the TFDS stream, as tf.data makes them
   "datasets>=2.21", # For HuggingFace datasets (>=2.21 for pyarrow 15+ compat)
-  "pyarrow>=21", # >=21 for pa.json_ (datasets 4+) and macOS-14 arm64 wheel stability
+  "pyarrow>=26.0.1", # >=26.0.1 fixes PYSEC-2026-4322 (GHSA-9v8h-qqgm-4m35); includes pa.json_ and macOS-14 arm64 wheel stability
   "pillow>=10.0.0", # For image processing
   "soundfile>=0.12.1", # For audio processing
   "librosa>=0.10.0", # For advanced audio processing
