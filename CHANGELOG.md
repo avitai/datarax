@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependencies: raised `pyarrow` floor to `>=26.0.1` in both `benchmark` and `data` extras
+  (`PYSEC-2026-4322` / `GHSA-9v8h-qqgm-4m35`) and re-locked `uv.lock` (`nbconvert 7.18.0`,
+  dropping `bleach 6.4.0` for `GHSA-g75f-g53v-794x`, and `pyarrow 27.0.0`; tracked in
+  `avitai/substrax#203`).
+
 ### Fixed
 
 - `datarax.core.process_memory`: read Linux peak memory from `VmHWM` in `/proc/self/status`
